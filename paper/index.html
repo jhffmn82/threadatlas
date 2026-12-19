@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ThreadAtlas: A Provenance-Preserving Knowledge Graph Framework for Retrieval-Augmented Generation</title>
+<meta name="citation_title" content="ThreadAtlas: A Provenance-Preserving Knowledge Graph Framework for Retrieval-Augmented Generation">
+<meta name="citation_author" content="Hoffman, Justin">
+<meta name="citation_author_institution" content="Illinois State University">
+<meta name="citation_author" content="Fang, Xing">
+<meta name="citation_author_institution" content="Illinois State University">
+<meta name="citation_publication_date" content="2026/12/19">
+<meta name="citation_technical_report_institution" content="School of Information Technology, Illinois State University">
+<meta name="citation_pdf_url" content="https://jhffmn82.github.io/threadatlas/paper/ThreadAtlas.pdf">
+<meta name="citation_abstract_html_url" content="https://jhffmn82.github.io/threadatlas/paper/">
+<meta name="citation_doi" content="10.5281/zenodo.25420919">
+<link rel="stylesheet" href="../wiki/assets/wiki.css"></head>
+<body>
+<div class="wrap"><main class="full">
+<h1>ThreadAtlas: A Provenance-Preserving Knowledge Graph Framework for Retrieval-Augmented Generation</h1>
+<p>Justin Hoffman and Xing Fang<br>School of Information Technology, Illinois State University<br>December 2026</p>
+<p><a href="ThreadAtlas.pdf">Full paper (PDF)</a> · <a href="../wiki/index.html">ThreadAtlas wiki</a> · <a href="https://github.com/jhffmn82/threadatlas">Code</a> · DOI: <a href="https://doi.org/10.5281/zenodo.25420919">10.5281/zenodo.25420919</a></p>
+<h2>Abstract</h2>
+<p>Language-model-constructed knowledge graphs increasingly power retrieval-augmented generation (RAG), yet fact extraction, entity merging, and summarization frequently sever claims from their supporting evidence, obstructing model and human verification. We present ThreadAtlas, a provenance-preserving graph architecture where individual documents retain ownership of their entities, narratives, and verbatim facts, with every quotation programmatically anchored in the source text. Claim-free parent nodes link coreferent entities across documents without detaching assertions from their origin. Retrieval fuses dense and keyword search across graph records and raw text, expanding via identity and structural links to pack records with their source passages into the reader context. Rendering the store as a wiki further allows users to audit any entity or claim directly against its source. At a 2,000-token budget on LongMemEval, ThreadAtlas outperforms standard RAG by 3.8 points on isolated histories and by 11.6 points (45.2% vs. 33.6%) across 24,071 pooled documents—exceeding standard RAG even at six times the context budget, while hybrid text search gives no gain and multi-hop traversal adds 0.2 points. Under public OmniMemEval and GraphRAG-Bench protocols, ThreadAtlas scores 88.90% (LoCoMo), 87.00% (LongMemEval), 64.34 (Novel), and 74.37 (Medical), demonstrating that RAG graph efficacy stems primarily from auditable evidence representation rather than traversal depth.</p>
+</main></div>
+</body></html>
