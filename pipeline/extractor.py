@@ -8,29 +8,66 @@ from pathlib import Path
 import pymupdf
 
 
+def chat_turns(obj):
+    """The list of {role, content} turns inside a chat's JSON, wherever it sits; None when there is none."""
+    if isinstance(obj, list) and obj and all(isinstance(t, dict) and "role" in t and "content" in t for t in obj):
+        return obj
+    if isinstance(obj, dict):
+        for value in obj.values():
+            found = chat_turns(value)
+            if found:
+                return found
+    return None
+
+
+def turn_time(value):
+    """A turn's time as ISO 8601, read from ISO 8601 or the form 'yyyy/mm/dd (Dow) hh:mm'; None when it is neither."""
+    try:
+        return datetime.fromisoformat(value).isoformat()
+    except ValueError:
+        pass
+    parts = value.replace("/", " ").replace(":", " ").split()
+    try:
+        hour, minute = (int(parts[-2]), int(parts[-1])) if len(parts) >= 5 else (0, 0)
+        return datetime(int(parts[0]), int(parts[1]), int(parts[2]), hour, minute).isoformat()
+    except (ValueError, IndexError):
+        return None
+
+
 def load(path):
     """A file as a document: its id, its text, and what the format itself states. A PDF gives its
-    text layer. A chat gives its turns written out, with one unit a turn. Anything else is UTF-8."""
+    text layer and is published. A chat gives its turns written out, with one unit a turn. Anything
+    else is UTF-8."""
     data = Path(path).read_bytes()
-    doc = {"doc_id": hashlib.sha256(data).hexdigest(), "text": "", "title": None, "source_class": None, "units": None}
+    doc = {"doc_id": hashlib.sha256(data).hexdigest(), "text": "", "title": None, "source_class": None,
+           "units": None, "flags": []}
     if data.startswith(b"%PDF-"):
         doc["text"] = "\n".join(page.get_text() for page in pymupdf.open(stream=data, filetype="pdf"))
+        doc["source_class"] = "published"
         return doc
     try:
         chat = json.loads(data)
-        turns = chat["turns"]
-    except (ValueError, TypeError, KeyError):       # not a chat
+    except ValueError:
+        chat = None
+    turns = chat_turns(chat)
+    if turns is None and not (isinstance(chat, dict) and chat.get("turns") == []):      # not a chat
         doc["text"] = data.decode("utf-8", errors="replace")
         return doc
+    turns = turns or []
     doc.update(title=str(chat["session_id"]), source_class="record", units=[])
     for n, turn in enumerate(turns, 1):
         if not str(turn["content"]).replace("\u200b", "").strip():      # a turn that says nothing
             continue
-        when = turn.get("timestamp") or ""
+        when = str(turn.get("timestamp") or "").strip()
         label = f"SESSION {chat['session_id']} TURN {n} {when}".rstrip()
         doc["units"].append({"start": len(doc["text"]), "label": label, "kind": turn["role"],
-                             "occurred_at": datetime.fromisoformat(when).isoformat() if when else None})
+                             "occurred_at": turn_time(when) if when else None})
         doc["text"] += f"{label}\n{turn['role']}: {turn['content']}\n\n"
+    undated = sum(u["occurred_at"] is None for u in doc["units"])
+    if undated:
+        doc["flags"].append(f"date: {undated} turn(s) with no time the file gives")
+    if len(turns) > len(doc["units"]):
+        doc["flags"].append(f"empty turns: {len(turns) - len(doc['units'])} skipped")
     return doc
 
 
