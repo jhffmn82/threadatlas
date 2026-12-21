@@ -1,11 +1,14 @@
 """Step 0: a file to a document and its units."""
 import hashlib
 import json
+import re
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
 import pymupdf
+
+from shared import sentences
 
 
 def chat_turns(obj):
@@ -69,6 +72,15 @@ def load(path):
     if len(turns) > len(doc["units"]):
         doc["flags"].append(f"empty turns: {len(turns) - len(doc['units'])} skipped")
     return doc
+
+
+def number(text):
+    """The (start, end) of each place the model can point at, numbered by its position: every line that is not
+    blank. A text with under one line break in 500 characters, or under two words a line, has its sentences."""
+    lines = [m.span() for m in re.finditer(r"[^\n]*\S[^\n]*", text)]
+    if text.count("\n") < len(text) / 500 or len(text.split()) < 2 * len(lines):
+        return sentences(text)
+    return lines
 
 
 def units(doc_id, text, starts):
