@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pymupdf
 
-from shared import sentences
+from shared import cut, sentences
 
 
 def chat_turns(obj):
@@ -81,6 +81,19 @@ def number(text):
     if text.count("\n") < len(text) / 500 or len(text.split()) < 2 * len(lines):
         return sentences(text)
     return lines
+
+
+def split(text, pieces, cap=4000):
+    """The pieces, with each one over `cap` words cut into even parts by `cut`. A part keeps its piece's kind
+    and date, and its label is the piece's with "(part k of n)"."""
+    edges = [0] + [p["start"] for p in pieces[1:]] + [len(text)]
+    out = []
+    for p, start, end in zip(pieces, edges, edges[1:]):
+        parts = cut(text[start:end], cap)
+        out += [p] if len(parts) == 1 else [
+            {**p, "start": start + s, "label": f"{p['label']} (part {k} of {len(parts)})"}
+            for k, (s, _) in enumerate(parts, 1)]
+    return out
 
 
 def units(doc_id, text, starts):
