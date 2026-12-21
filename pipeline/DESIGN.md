@@ -16,8 +16,8 @@ a rule about what a text contains. Kinds, names and identity are the model's dec
 
 ## Records
 
-- A fact is V1's: a subject, a predicate, an object that is an entity or a value, qualifiers, a date, an author,
-  and a verbatim quote with its offsets in the document's text.
+- A fact is V1's: a subject, a predicate, an object that is an entity or a value, qualifiers, a date, and a
+  verbatim quote with its offsets in the document's text.
 - A claim lists the facts it was made from.
 - The store keeps V1's tables, so V1's retrieval and wiki builder read it unchanged.
 - A fact's text form (subject, predicate, object, qualifiers) and the source text are both indexed. A hit on
@@ -79,7 +79,25 @@ Ingestor, in `ingestor.py`. It is V1's ingestor with facts read in windows.
 8. `abstracts`: one for the document and one for each major entity.
 9. `claims`: per major entity with four or more facts, each claim listing the facts it was made from.
 10. `verify`: a fact its passage does not state stands, is reworded or is dropped.
-11. `write`
+11. `write`: the document's records, each fact filed by its wording after `verify`.
+12. `chat_entities`: a chat's entities. The same name in two turns is one entity, with no judge.
+13. `ingest`: the blocks run over one document, in order.
+
+Where it differs from V1:
+
+- Facts are read in windows of about 500 words; V1 read a whole unit in one call.
+- `skip` may leave out more than half of a document's units.
+- The prompts for entities, facts, chats, salience and the judge are shorter.
+- `reconcile` matches a name to a name or a surface form, never two surface forms, and what an entity is said to
+  be never offers a pair.
+- The judge says same or different; V1 also let it say unsure and asked again.
+- A node keeps every name its entity had; V1 kept twelve.
+- An abstract is at most 400 words; V1 also held it to half the length of its records.
+- There are no attributes or contradictions.
+- A fact about a minor entity that points at no major one is stored on the document as `mentioned`, with its
+  unit; V1 did this only in chats.
+- `verify` records which pass dropped a fact.
+- A fact has no `valid_from`, `author`, `tier` or `rank`.
 
 Global merge, in `merge.py`:
 
