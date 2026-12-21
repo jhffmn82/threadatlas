@@ -1,6 +1,7 @@
 """Step 0: a file to a document and its units."""
 import hashlib
 import json
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -31,3 +32,19 @@ def load(path):
                              "occurred_at": datetime.fromisoformat(when).isoformat() if when else None})
         doc["text"] += f"{label}\n{turn['role']}: {turn['content']}\n\n"
     return doc
+
+
+def units(doc_id, text, starts):
+    """The unit records of a document from where each unit starts. A unit runs to the next start, the
+    first from the top of the text and the last to its end. Its id is a hash of the document's id, the
+    number of earlier units with the same text, and the text."""
+    edges = [0] + [s["start"] for s in starts[1:]] + [len(text)]
+    out, seen = [], Counter()
+    for position, s in enumerate(starts):
+        start, end = edges[position], edges[position + 1]
+        body = text[start:end]
+        out.append({"unit_id": hashlib.sha256(f"{doc_id}\n{seen[body]}\n{body}".encode("utf-8")).hexdigest(),
+                    "doc_id": doc_id, "position": position, "label": s["label"], "kind": s["kind"],
+                    "start": start, "end": end, "occurred_at": s["occurred_at"]})
+        seen[body] += 1
+    return out
