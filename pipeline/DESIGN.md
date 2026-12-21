@@ -66,15 +66,20 @@ Where it differs from V1:
 - A sentence ends at a stop, any punctuation after it, then white space; V1 ended it at the stop.
 - A file that only looks like JSON is read as text, and a chat with no session id stops the run.
 
-Ingestor, in `ingestor.py`:
+Ingestor, in `ingestor.py`. It is V1's ingestor with facts read in windows.
 
-1. `entities`: per unit, the model names each entity.
-2. `facts`: per window, facts with a verbatim quote, kept when `find` locates it.
-3. `cells`: per unit, a summary and a line for each major entity.
-4. `abstracts`: one for the document and one for each major entity.
-5. `claims`: per major entity, from its facts, each claim listing them.
-6. `verify`: a doubtful fact is read again in its passage.
-7. `write`
+1. `skip`: leave out the kinds of unit that are not the work.
+2. `entities`: per unit, the entities the text names, each major or minor.
+3. `facts`: per window of about 500 words, facts with a verbatim quote, kept when `find` locates it.
+4. `cells`: per unit, a summary and a line for each major entity.
+5. `session`: a chat is read in one call per stretch of turns, each fact tied to its turn.
+6. `salience`: a chat's entities each get a kind and are marked major or minor, in one call.
+7. `reconcile`: the units' entities to the document's. Equal names join; other pairs go to a judge,
+   at most five times an entity; every decision is logged.
+8. `abstracts`: one for the document and one for each major entity.
+9. `claims`: per major entity with four or more facts, each claim listing the facts it was made from.
+10. `verify`: a fact its passage does not state stands, is reworded or is dropped.
+11. `write`
 
 Global merge, in `merge.py`:
 
@@ -99,6 +104,5 @@ stage's, as in `test_extractor_load.py`. Run one with `python tests/<file>`.
 
 ## Not yet decided
 
-- Ingestor: V1 stores no fact between two minor entities and logs no rejection for it.
 - Merge: whether an "is a" link inside a document may unite two existing parents.
 - Merge: V1 offers a parent by name only when the name has a capital letter or a digit.
