@@ -22,6 +22,8 @@ a rule about what a text contains. Kinds, names and identity are the model's dec
 - The store keeps V1's tables, so V1's retrieval and wiki builder read it unchanged.
 - A fact's text form (subject, predicate, object, qualifiers) and the source text are both indexed. A hit on
   either leads to the fact's row.
+- A unit has a kind: its region kind in a document that was read, the speaker in a chat turn. A document record
+  has no `sha256`, `ingested_at` or `loader`.
 
 ## Blocks
 
@@ -43,11 +45,25 @@ no other code knows which it is.
 
 Extractor, in `extractor.py`:
 
-1. `load`: bytes to text, one loader per file format.
-2. `number`: number the lines the model will point at.
-3. `outline`: the model names the title, author, date and sections.
-4. `units`: sections to units.
-5. `write`
+1. `load`: a file to its text, one loader per file format. A chat comes with its units, one a turn.
+2. `number`: number the lines the model will point at, or the sentences of a text with almost no line breaks.
+3. `outline`: one call for the whole document. The model names the source class, title, author, date, regions
+   and pieces, each by a numbered line and its copied words, and code checks every pointer.
+4. `split`: code cuts a piece over 4,000 words into near-even parts at natural breaks.
+5. `merge`: the model joins a piece under 100 words to the piece before or after it.
+6. `group`: the model groups consecutive pieces into units under 4,000 words, each of one kind.
+7. `units`: where each unit starts to unit records that cover the text.
+8. `write`: `documents.jsonl` and `units.jsonl`.
+
+Where it differs from V1:
+
+- `split` is code where V1 asked the model, whose breaks left parts very uneven.
+- An outline is asked once; V1 asked again when a check failed.
+- A document has the one date its own page states; V1 also looked dates up on the web.
+- The outline does not ask for a contents count, a separate publication or a list of works.
+- A unit may start inside a numbered line, at its copied words.
+- A sentence ends at a stop, any punctuation after it, then white space; V1 ended it at the stop.
+- A file that only looks like JSON is read as text, and a chat with no session id stops the run.
 
 Ingestor, in `ingestor.py`:
 
