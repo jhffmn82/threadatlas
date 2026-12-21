@@ -37,7 +37,7 @@ Shared, in `shared.py`:
 | `run_all` | Run many calls side by side in a rolling pool. | every stage |
 | `records` | Read and write each record type, with its fields named in one place. | every stage |
 | `sentences` | The start and end of each sentence of a text. | extractor, `cut` |
-| `cut` | Cut a stretch of text into bounded pieces at sentence ends. | extractor, ingestor, merge |
+| `cut` | Cut a text into even parts of about a given number of words, each cut at a natural break. | extractor, ingestor |
 | `find` | Find a quote in a text and return where it is. | extractor, ingestor, merge |
 | `embed` | Text to vector, each text once. | ingestor, merge, retrieval |
 
