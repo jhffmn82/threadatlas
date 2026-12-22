@@ -301,3 +301,13 @@ def units(doc_id, text, starts):
                     "start": start, "end": end, "occurred_at": s["occurred_at"]})
         seen[body] += 1
     return out
+
+
+def write(doc, source_uri, starts):
+    """The document's record, then a record for each of its units. The document's date is the earliest of its units'."""
+    its = units(doc["doc_id"], doc["text"], starts)
+    dates = [u["occurred_at"] for u in its if u["occurred_at"]]
+    return [{"record": "document", "doc_id": doc["doc_id"], "source_uri": source_uri, "title": doc["title"],
+             "author": doc.get("author"), "source_class": doc["source_class"], "text": doc["text"],
+             "occurred_at": min(dates, default=None), "flags": doc["flags"]},
+            *({"record": "unit", **u} for u in its)]
