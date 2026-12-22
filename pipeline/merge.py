@@ -1,4 +1,5 @@
 """Step 2: every document's records to one store."""
+import collections
 import json
 import re
 import sqlite3
@@ -6,6 +7,7 @@ import unicodedata
 from pathlib import Path
 
 import numpy
+import tiktoken
 
 from shared import ask, codex, embed, read_records, run_all
 
@@ -22,6 +24,8 @@ create table cell (doc_id text, node_id text, unit_id text, text text);
 create table abstract (doc_id text, node_id text, text text);
 create table parent (parent_id integer primary key, name text, kind text, aliases text, summary text);
 create table instance_of (doc_id text, node_id text, parent_id integer, primary key (doc_id, node_id));
+create table chunk (doc_id text, chunk_id text, unit_id text, start integer, end integer, primary key (doc_id, chunk_id));
+create table fact_in_chunk (doc_id text, fact_id text, chunk_id text);
 create index unit_doc on unit (doc_id);
 create index alias_node on alias (doc_id, node_id);
 create index fact_subject on fact (doc_id, subject);
@@ -29,6 +33,9 @@ create index adjudicated_node on adjudicated_fact (doc_id, node_id);
 create index cell_node on cell (doc_id, node_id);
 create index abstract_node on abstract (doc_id, node_id);
 create index instance_parent on instance_of (parent_id);
+create index chunk_unit on chunk (doc_id, unit_id);
+create index fact_chunk on fact_in_chunk (doc_id, fact_id);
+create index chunk_fact on fact_in_chunk (doc_id, chunk_id);
 """
 
 
@@ -342,4 +349,25 @@ def save(db, docs, entities, written):
         db.execute("insert into parent values (?, ?, ?, ?, ?)", (n, name, kind, json.dumps(sorted(names), ensure_ascii=False),
                                                                  "\n".join(f"[{node_id}] {line}" for (_, node_id), line in lines)))
         db.executemany("insert into instance_of values (?, ?, ?)", [(*key, n) for key, _ in lines])
+    db.commit()
+
+
+def chunk(db, extracted, size=256, overlap=32):
+    """Each unit's text cut into chunks of `size` tokens, each starting `overlap` tokens before the last one ends, and
+    each fact linked to the chunks that hold its whole quote. A chunk is stored as its unit and its place in the
+    document's text, numbered through the document."""
+    texts = {d["doc_id"]: d["text"] for d in read_records(extracted, "document")}
+    encoder, number = tiktoken.get_encoding("o200k_base"), collections.Counter()
+    for unit in read_records(extracted, "unit"):
+        doc_id, start = unit["doc_id"], unit["start"]
+        text = texts[doc_id][start:unit["end"]]
+        tokens = encoder.encode(text, disallowed_special=())
+        at = encoder.decode_with_offsets(tokens)[1] + [len(text)]
+        for first in range(0, max(1, len(tokens) - overlap), size - overlap):
+            last = min(first + size, len(tokens))
+            number[doc_id] += 1
+            db.execute("insert into chunk values (?, ?, ?, ?, ?)",
+                       (doc_id, str(number[doc_id]), unit["unit_id"], start + at[first], start + at[last]))
+    db.execute("insert into fact_in_chunk select doc_id, fact_id, chunk_id from fact join chunk using (doc_id, unit_id) "
+               "where start <= quote_start and quote_end <= end")
     db.commit()
