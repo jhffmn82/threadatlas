@@ -33,7 +33,7 @@ Shared, in `shared.py`:
 
 | Block | Job | Used by |
 |---|---|---|
-| `ask` | One model call: a prompt and the shape of the reply go in, a checked reply comes out, or the run stops. Each call is stored, so a rerun reads it back. | every stage |
+| `ask` | One model call: a prompt and the shape of the reply go in, a checked reply comes out, or the run stops. Each reply that fits is kept, so a rerun reads it back. | every stage |
 | `run_all` | Run many calls side by side in a rolling pool. | every stage |
 | `records` | Read and write each record type, with its fields named in one place. | every stage |
 | `sentences` | The start and end of each sentence of a text. | extractor, `cut` |
