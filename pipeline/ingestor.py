@@ -120,11 +120,10 @@ def facts(doc, unit, listed, cap, model, calls, route):
     text = doc["text"][unit["start"]:unit["end"]]
     names = [e["name"] for e in listed]
     known = {loose_name(n): n for n in names}
-    kept, rejected, seen = [], [], set()
-    for first, last in cut(text, cap):
-        part = text[first:last]
-        reply = ask(f"""TEXT ({unit['label']}):
-{part}
+
+    def one(span):
+        return ask(f"""TEXT ({unit['label']}):
+{text[slice(*span)]}
 
 Above is part of a longer document; below, the entities of the section it is from. For each entity, give every lasting fact the text states about it: what it is, its attributes, its relationships to the other entities. Leave out passing actions and remarks.
 
@@ -139,8 +138,13 @@ Return JSON {{"facts": [{{"subject", "predicate", "object", "qualifiers", "quote
 
 ENTITIES: {", ".join(names)}
 MAJOR: {", ".join(e["name"] for e in listed if e["major"])}""",
-                    FACT_SHAPE, "facts", model, "low", calls, route)
-        for f in reply["facts"]:
+                   FACT_SHAPE, "facts", model, "low", calls, route)["facts"]
+
+    kept, rejected, seen = [], [], set()
+    parts = cut(text, cap)
+    for (first, last), found in zip(parts, run_all(one, parts)):
+        part = text[first:last]
+        for f in found:
             written, obj = f["subject"].strip(), f["object"].strip()
             subject = written if written in names else known.get(loose_name(written))
             predicate = snake(f["predicate"]) or "related_to"
