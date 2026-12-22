@@ -27,7 +27,7 @@ a rule about what a text contains. Kinds, names and identity are the model's dec
 
 ## Blocks
 
-A block is one function with one job and its own test.
+A block is one function with one job.
 
 Shared, in `shared.py`:
 
@@ -109,12 +109,9 @@ Global merge, in `merge.py`:
 5. `describe`: a parent's name, kind and a line per instance.
 6. `index`: each fact's text, each summary and the source chunks into the keyword and vector indexes.
 
-Tests are in `tests/`, one file a block: `test_<block>.py` for a shared block and `test_<stage>_<block>.py` for a
-stage's, as in `test_extractor_load.py`. Run one with `python tests/<file>`.
-
 ## Code rules
 
-- One commit a block: the function and its test.
+- One commit a block.
 - A model call that fails stops the run. It is never read as an empty answer.
 - No guard, retry or fallback without a failure that was seen.
 - No branch for one corpus. File formats are told apart in `load` and nowhere else.
