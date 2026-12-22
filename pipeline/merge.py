@@ -25,6 +25,8 @@ create table cell (doc_id text, node_id text, unit_id text, text text);
 create table abstract (doc_id text, node_id text, text text);
 create table parent (parent_id integer primary key, name text, kind text, aliases text, summary text);
 create table instance_of (doc_id text, node_id text, parent_id integer, primary key (doc_id, node_id));
+create table collection (collection_id integer primary key, name text, abstract text, within integer);
+create table document_in (doc_id text, collection_id integer, primary key (doc_id, collection_id));
 create table chunk (doc_id text, chunk_id text, unit_id text, start integer, end integer, primary key (doc_id, chunk_id));
 create table fact_in_chunk (doc_id text, fact_id text, chunk_id text);
 create table vec_header (model text, dimension integer);
@@ -37,6 +39,7 @@ create index adjudicated_node on adjudicated_fact (doc_id, node_id);
 create index cell_node on cell (doc_id, node_id);
 create index abstract_node on abstract (doc_id, node_id);
 create index instance_parent on instance_of (parent_id);
+create index member_collection on document_in (collection_id);
 create index chunk_unit on chunk (doc_id, unit_id);
 create index fact_chunk on fact_in_chunk (doc_id, fact_id);
 create index chunk_fact on fact_in_chunk (doc_id, chunk_id);
@@ -513,6 +516,51 @@ def shelve(db, docs, entities, graph, model, calls, route=codex, most=5):
     return bodies
 
 
+def catalogue(db, docs, bodies, model, calls, route=codex):
+    """The bodies of two works or more into the store as collections, the largest first, each with a name, a description
+    and its subgroups, which are collections within it. A work the model leaves out of the subgroups goes in one called
+    Other, and a body with only one subgroup is stored without it."""
+    abstracts = dict(db.execute("select doc_id, text from abstract where node_id = substr(doc_id, 1, 8) || ':doc'"))
+    bodies = sorted((body for body in bodies if len(body) > 1), key=len, reverse=True)
+
+    def one(body):
+        listing = "\n\n".join(f"[{n}] {called(docs[work])}\n{abstracts.get(work, '')}" for n, work in enumerate(body, 1))
+        about = ask(f"""Below are the works of one body of work in a library. Name it the way a librarian would, and describe it in one sentence broad enough to cover all of them.
+
+{listing}
+
+Reply with a JSON object: {{"name": "<a short name>", "description": "<one sentence>"}}.""",
+                    {"type": "object", "required": ["name", "description"], "properties": {
+                        "name": {"type": "string"}, "description": {"type": "string"}}}, "catalogue", model, "low", calls, route)
+        split = ask(f"""Below are the works of one body of work in a library, numbered. Sort them into subgroups a reader would find useful, by what the works are about. Decide how many subgroups it needs. Each work goes in exactly one subgroup.
+
+{listing}
+
+Reply with a JSON object: {{"subgroups": [{{"name": "<a short name>", "works": [<numbers>]}}]}}.""",
+                    {"type": "object", "required": ["subgroups"], "properties": {"subgroups": {"type": "array", "items": {
+                        "type": "object", "required": ["name", "works"], "properties": {"name": {"type": "string"}, "works": {
+                            "type": "array", "items": {"type": "integer", "enum": list(range(1, len(body) + 1))}}}}}}},
+                    "catalogue", model, "low", calls, route)
+        subgroups, left = [], list(body)
+        for sub in split["subgroups"] + [{"name": "Other", "works": range(1, len(body) + 1)}]:
+            its = [body[n - 1] for n in dict.fromkeys(sub["works"]) if body[n - 1] in left]
+            left = [work for work in left if work not in its]
+            if its:
+                subgroups.append((sub["name"], its))
+        return about, subgroups
+
+    rows = []
+    for body, (about, subgroups) in zip(bodies, run_all(one, bodies)):
+        top = len(rows)
+        rows.append((about["name"], about["description"], None, body))
+        if len(subgroups) > 1:
+            rows += [(name, "", top, its) for name, its in subgroups]
+    for n, (name, text, within, its) in enumerate(rows):
+        db.execute("insert into collection values (?, ?, ?, ?)", (n, name, text, within))
+        db.executemany("insert into document_in values (?, ?)", [(work, n) for work in its])
+    db.commit()
+
+
 def merge(extracted, ingested, out, model, light, calls, route=codex):
     """The whole stage: every document's records to one store in the folder `out`, as `threadatlas.sqlite` and
     `threadatlas.npy`, with the judge's verdicts in `verdicts.jsonl`. The model `model` judges, and `light` judges what
@@ -524,8 +572,9 @@ def merge(extracted, ingested, out, model, light, calls, route=codex):
     apart = ruled_apart(ingested, entities)
     graph = place(docs, entities, apart, model, light, calls, route)
     join(docs, entities, apart, graph, model, light, calls, route)
-    write_records(out, [{"record": "verdict", **row} for row in graph["ledger"]])
     save(db, docs, entities, describe(docs, entities, graph, light, calls, route))
+    catalogue(db, docs, shelve(db, docs, entities, graph, model, calls, route), model, calls, route)
+    write_records(out, [{"record": "verdict", **row} for row in graph["ledger"]])
     chunk(db, extracted)
     index(db, docs, extracted, path)
     db.close()
