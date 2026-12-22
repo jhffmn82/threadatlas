@@ -57,7 +57,7 @@ Extractor, in `extractor.py`:
 6. `merge`: the model joins a piece under 100 words to the piece before or after it.
 7. `group`: the model groups consecutive pieces into units under 4,000 words, each of one kind.
 8. `units`: where each unit starts to unit records that cover the text.
-9. `write`: `documents.jsonl` and `units.jsonl`.
+9. `write`: the document's record and a record for each of its units.
 
 Where it differs from V1:
 
