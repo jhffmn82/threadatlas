@@ -749,3 +749,76 @@ STATEMENTS:
         dropped[fid] = "recheck"
         reworded.pop(fid, None)
     return flagged, reworded, dropped
+
+
+def write(doc, excluded, read, told, lost, entities, abstract, claimed, flagged, reworded, dropped, ledger, candidates, chat):
+    """The document's records, in order, each with the document's id: a node for the document and for each
+    major entity, with the entity's surface forms and the units it appears in; each unit's summary and each
+    major's cells; the claims; the abstracts; the ledger and the candidates; the document's own facts, which
+    have no quote; every fact `verify` did not drop, in its wording after `verify` and filed by that wording;
+    a row for each fact `verify` dropped and for each entity and fact the readings left out (`lost`); and a
+    completion record with the kinds `skip` left out and the counts no other record gives."""
+    tag = doc["doc_id"][:8]
+    doc_node, title = f"{tag}:doc", doc["title"] or doc["source_uri"]
+    unit_of = {unit["unit_id"]: unit for unit, _, _ in read}
+    majors = [(f"{tag}:n{e['index']}", e) for e in entities if e["major"]]
+    node_of = {tuple(member): nid for nid, e in majors for member in e["members"]}
+    out = [{"record": "node", "node_id": doc_node, "name": title, "kind": "document", "created_from_unit": doc["units"][0]["unit_id"]}]
+    for nid, e in majors:
+        out.append({"record": "node", "node_id": nid, "name": e["name"], "kind": e["kind"], "names": e["names"],
+                    "created_from_unit": min(e["unit_ids"], key=lambda uid: unit_of[uid]["position"])})
+        out += [{"record": "alias", "alias": form, "node_id": nid, "first_seen_unit": uid} for form, uid in e["first_unit_of"].items()]
+        out.append({"record": "edge", "predicate": "appears_in", "subject": nid, "object": doc_node, "units": e["unit_ids"]})
+    for unit, summary, cells in told:
+        if summary:
+            out.append({"record": "cell", "node_id": doc_node, "unit_id": unit["unit_id"], "text": summary, "provenance": {"kind": "unit_summary"}})
+        by_node = {}
+        for c in cells:
+            if (unit["position"], c["entity"]) in node_of:
+                by_node.setdefault(node_of[(unit["position"], c["entity"])], []).append(c)
+        out += [{"record": "cell", "node_id": nid, "unit_id": unit["unit_id"], "text": " ".join(c["text"] for c in its),
+                 "provenance": {"entity_names": [c["entity"] for c in its]}} for nid, its in by_node.items()]
+    out += [{"record": "adjudicated_fact", "node_id": nid, "predicate": c["predicate"], "object": c["object"], "qualifiers": c["qualifiers"],
+             "from_facts": c["facts"]} for nid, e in majors if e["index"] in claimed for c in claimed[e["index"]]["claims"]]
+    out += [{"record": "abstract", "node_id": nid, "text": text}
+            for nid, text in [(doc_node, abstract)] + [(nid, e["abstract"]) for nid, e in majors] if text]
+    out += [{"record": "ledger", **row} for row in ledger] + [{"record": "candidate", **row} for row in candidates]
+
+    dates = [flag for flag in doc["flags"] if flag.startswith("date:")]
+    own = [("has_title", doc["title"]), ("has_author", doc["author"]), ("has_date", doc["occurred_at"]),
+           ("has_source_class", doc["source_class"]), ("belongs_to_history", doc["source_uri"].split("/")[-2] if chat else None)]
+    for n, (predicate, value) in enumerate([x for x in own if x[1]], 1):
+        out.append({"record": "fact", "fact_id": f"{tag}:doc:f{n}", "subject": doc_node, "predicate": predicate, "object": str(value),
+                    "object_is_node": False, "direction": "forward", "qualifiers": None, "unit_id": None, "quote": None,
+                    "quote_start": None, "quote_end": None, "occurred_at": doc["occurred_at"],
+                    "provenance": {"from": "document record", "matched_by": None, "subject_name": title, "corrected_from": None,
+                                   **({"flags": dates} if predicate == "has_date" and dates else {})}})
+    final = []
+    for unit, listed, stated in read:
+        names, kept = {e["name"] for e in listed}, []
+        for f in stated:
+            new = reworded.get(f["fact_id"])
+            if new:
+                kept.append({**f, **new, "object_is_entity": new["object"] in names, "was": {k: f[k] for k in new}})
+            elif f["fact_id"] not in dropped:
+                kept.append({**f, "was": None})
+        final.append((unit, listed, kept))
+    for key, landed_here in landed(final, entities, chat).items():
+        for f, direction, _ in landed_here:
+            unit = unit_of[f["unit_id"]]
+            target = node_of.get((unit["position"], f["object"])) if f["object_is_entity"] and direction != "inverse" else None
+            out.append({"record": "fact", "fact_id": f["fact_id"], "subject": doc_node if key == "doc" else f"{tag}:n{key}",
+                        "predicate": f["predicate"], "object": f["subject"] if direction == "inverse" else target or f["object"],
+                        "object_is_node": target is not None, "direction": direction, "qualifiers": f["qualifiers"],
+                        "unit_id": f["unit_id"], "quote": f["quote"], "quote_start": f["quote_start"], "quote_end": f["quote_end"],
+                        "occurred_at": unit["occurred_at"],
+                        "provenance": {"matched_by": f["matched_by"], "subject_name": f["subject"], "corrected_from": f["was"]}})
+
+    by_id = {f["fact_id"]: f for _, _, stated in read for f in stated}
+    out += [{"record": "rejection", "stage": "verify", "unit_id": by_id[fid]["unit_id"], "category": "unsupported",
+             **{k: by_id[fid][k] for k in ("subject", "predicate", "object", "quote")}, "why": why} for fid, why in dropped.items()]
+    out += [{"record": "rejection", **row} for row in lost]
+    out.append({"record": "completion", "excluded": excluded, "counts": {
+        "unit_entities": sum(len(listed) for _, listed, _ in read), "majors": len(majors), "minors": len(entities) - len(majors),
+        "facts_kept": len(by_id), "facts_flagged": len(flagged)}})
+    return [{"doc_id": doc["doc_id"], **record} for record in out]
