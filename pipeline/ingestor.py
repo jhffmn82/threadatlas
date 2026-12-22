@@ -164,3 +164,35 @@ MAJOR: {", ".join(e["name"] for e in listed if e["major"])}""",
                 continue
             rejected.append({"subject": written, "predicate": predicate, "object": obj, "quote": f["quote"][:160], "category": why})
     return kept, rejected
+
+
+CELL_SHAPE = {"type": "object", "required": ["summary", "cells"], "properties": {
+    "summary": {"type": "string"},
+    "cells": {"type": "array", "items": {"type": "object", "required": ["entity", "text"], "properties": {
+        "entity": {"type": "string"}, "text": {"type": "string"}}}}}}
+
+
+def cells(doc, unit, listed, model, calls, route):
+    """(summary, cells): a unit in a few sentences, and a short passage on each of its major entities, in
+    one call. A cell is kept when its entity is one of the unit's majors and it has text."""
+    majors = [e["name"] for e in listed if e["major"]]
+    known = {loose_name(e["name"]): e["name"] for e in listed}
+    reply = ask(f"""TEXT ({unit['label']}):
+{doc['text'][unit['start']:unit['end']]}
+
+Above is one unit of a longer document. Write:
+1. "summary": the unit in 3-5 concrete sentences, naming who and what it concerns.
+2. "cells": for each entity below, 1-3 sentences in third person on what it does, what happens to it, or what is learned about it in this unit, written so it can be appended to that entity's running record.
+Use only what the text says. Use no name that does not appear in the text.
+
+Return JSON {{"summary": "...", "cells": [{{"entity", "text"}}]}}
+
+ENTITIES: {", ".join(majors)}""",
+                CELL_SHAPE, "cells", model, "low", calls, route)
+    kept = []
+    for c in reply["cells"]:
+        written = c["entity"].strip()
+        entity = written if written in majors else known.get(loose_name(written))
+        if entity in majors and c["text"].strip():
+            kept.append({"entity": entity, "text": " ".join(c["text"].split())})
+    return " ".join(reply["summary"].split()), kept
