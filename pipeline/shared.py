@@ -191,3 +191,22 @@ def embedder():
 def embed(texts):
     """One vector of length 1 a text, 384 wide."""
     return numpy.array(list(embedder().embed(texts, batch_size=256)), numpy.float32).reshape(-1, 384)
+
+
+FILES = {"alias": "aliases", "ledger": "ledger"}
+
+
+def write_records(folder, rows):
+    """Records to one file a type in `folder`, a record a line: a `fact` goes to `facts.jsonl`. Each file is
+    written new."""
+    lines = {}
+    for row in rows:
+        lines.setdefault(row["record"], []).append(json.dumps(row, ensure_ascii=False) + "\n")
+    for kind, its in lines.items():
+        Path(folder, FILES.get(kind, kind + "s") + ".jsonl").write_text("".join(its), encoding="utf-8")
+
+
+def read_records(folder, kind):
+    """The records of one type, in the order they were written."""
+    with open(Path(folder, FILES.get(kind, kind + "s") + ".jsonl"), encoding="utf-8") as file:
+        return [json.loads(line) for line in file]
