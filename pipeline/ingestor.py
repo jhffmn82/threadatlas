@@ -327,3 +327,41 @@ ENTITIES:
         out[name] = {"kind": "person", "major": True} if name == "user" else {
             "kind": None if kind in ("", "thing") else kind, "major": str(item.get("salience") or "").strip().casefold() == "major"}
     return out
+
+
+def joined(groups):
+    """One entity for each group of unit entities, numbered in order. Its name is the most used of its named
+    members' names, the longest on a tie; it is major when any member is."""
+    entities = []
+    for index, members in enumerate(groups):
+        names = Counter(l["name"] for l in ([l for l in members if l["named"]] or members))
+        kinds = Counter(l["kind"] for l in members)
+        first_unit_of = {}
+        for l in members:
+            for form in l["forms"]:
+                first_unit_of.setdefault(form, l["unit_id"])
+        entities.append({"index": index, "name": max(names, key=lambda n: (names[n], len(n))),
+                         "kinds": sorted(kinds, key=lambda k: (-kinds[k], k)), "named": any(l["named"] for l in members),
+                         "major": any(l["major"] for l in members), "names": sorted({l["name"] for l in members}),
+                         "unit_ids": list(dict.fromkeys(l["unit_id"] for l in members)),
+                         "first_unit_of": first_unit_of, "members": [(l["ui"], l["name"]) for l in members]})
+    return entities
+
+
+def chat_entities(units, facts, marks):
+    """(read, entities, ledger): a chat's turns, each with its entities and its facts, and the chat's entities.
+    A turn's entities are the subjects of its facts, each with the kind and the mark `salience` gave it. The
+    same name in two turns, whatever its case and spacing, is one entity, with no judge, and the ledger has a
+    row for each such join. A chat's entity has no abstract."""
+    read, groups, ledger = [], {}, []
+    for unit in units:
+        stated = [f for f in facts if f["unit_id"] == unit["unit_id"]]
+        listed = [{"name": name, "named": True, **marks[name], "forms": [name]} for name in dict.fromkeys(f["subject"] for f in stated)]
+        read.append((unit, listed, stated))
+        for e in listed:
+            group = groups.setdefault(norm(e["name"]), [])
+            if group:
+                ledger.append({"a": group[0]["name"], "a_unit": group[0]["ui"], "b": e["name"], "b_unit": unit["position"],
+                               "verdict": "same", "how": "same_name", "evidence": f"both named {e['name']!r} by one reading"})
+            group.append({**e, "ui": unit["position"], "unit_id": unit["unit_id"]})
+    return read, [{**e, "kind": e["kinds"][0], "abstract": None} for e in joined(groups.values())], ledger
