@@ -36,3 +36,51 @@ Which kinds, if any, should be left out entirely? A kind is left out whole, so k
                 SKIP_SHAPE, "skip", model, "low", calls, route)
     named = {x["kind"].strip().strip("'\"").casefold(): x["reason"] for x in reply["exclude"]}
     return {kind: named[kind.casefold()] for kind in kinds if kind.casefold() in named}
+
+
+ENTITY_SHAPE = {"type": "object", "required": ["entities"], "properties": {"entities": {"type": "array", "items": {
+    "type": "object", "required": ["name", "named", "kind", "surface_forms"], "properties": {
+        "name": {"type": "string"}, "named": {"type": "boolean"}, "kind": {"type": "string"},
+        "surface_forms": {"type": "array", "items": {"type": "string"}},
+        "salience": {"type": ["string", "null"]}}}}}}
+
+
+def entities(doc, unit, model, calls, route):
+    """(kept, dropped): the entities the model names in a unit, in one call. An entity is kept when its
+    name or one of its surface forms is found in the unit's text as whole words. An occurrence belongs
+    to the first entity listed that has it, and an entity left with none is dropped."""
+    text = doc["text"][unit["start"]:unit["end"]]
+    reply = ask(f"""TEXT ({unit['label']}):
+{text}
+
+Above is one unit of a longer document. Identify the entities it involves: anything that acts, is acted upon, or is discussed in its own right, plus anything named, however briefly mentioned.
+
+Return JSON {{"entities": [{{"name", "named", "kind", "salience", "surface_forms"}}]}} where:
+- name: for a named entity, the fullest name the text uses; for an unnamed one, a head word plus a parenthetical anchoring it to a named entity, like "car (Sam's car)"
+- named: true if the text gives it a proper name
+- kind: one lowercase word for the kind of thing it is
+- salience: "major" only if it would appear in a two-sentence summary of this text, else "minor"
+- surface_forms: every distinct string the text uses to refer to it, copied exactly, bare pronouns excluded""",
+                ENTITY_SHAPE, "entities", model, "low", calls, route)
+    kept, dropped, claimed = [], [], set()
+    for e in reply["entities"]:
+        name = " ".join(e["name"].split())
+        if not name or name in {k["name"] for k in kept}:
+            continue
+        forms, spans, found = [], [], False
+        for form in dict.fromkeys(e["surface_forms"] + [name]):
+            hits = surface_spans(text, form)
+            found = found or bool(hits)
+            free = [span for span in hits if span not in claimed and span not in spans]
+            if free:
+                forms.append(form)
+                spans += free
+        if spans:
+            claimed.update(spans)
+            kept.append({"name": name, "named": e["named"], "kind": e["kind"].lower(),
+                         "major": (e.get("salience") or "").strip().casefold() == "major", "forms": forms, "mentions": len(spans)})
+        else:
+            dropped.append({"name": name, "category": "span_claimed" if found else "no_surface_form",
+                            "why": "every span already claimed by an earlier entity" if found else "no surface form in unit",
+                            "forms": e["surface_forms"][:5]})
+    return kept, dropped
