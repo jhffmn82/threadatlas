@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pymupdf
 
-from shared import cut, sentences
+from shared import ask, cut, sentences
 
 
 def chat_turns(obj):
@@ -111,6 +111,94 @@ def locate(pointer, text, spans, loose=False, window=5):
     start, end = spans[found[0]]
     at = re.compile(r"(?:[^\w\s]|_)*(?<![^\W_])" + r"[\W_]+".join(map(re.escape, copy)), re.I).search(text, start)
     return found[0], at.start() if at and at.start() < end else start
+
+
+KINDS = ["front_matter", "body", "notes", "references", "appendix", "license"]
+
+
+def pointer(none="object", **more):
+    """The shape of a pointer: a line's number, the words copied from it, and what else the model says of it."""
+    fields = {"index": {"type": "integer"}, "text": {"type": "string"}, **more}
+    return {"type": ["object", none], "required": list(fields), "properties": fields}
+
+
+STRING = {"type": "string"}
+OUTLINE_SHAPE = {
+    "required": ["source_class", "title", "author", "date", "regions", "pieces"],
+    "properties": {
+        "source_class": {"type": "string", "enum": ["canonical", "published", "authored"]},
+        "title": pointer("null", title=STRING), "author": pointer("null", name=STRING),
+        "date": pointer("null", value=STRING),
+        "regions": {"type": "array", "items": pointer(kind={"type": "string", "enum": KINDS})},
+        "pieces": {"type": "array", "items": pointer()}}}
+
+OUTLINE = """Below is one document as numbered lines. Answer with JSON only. Point at a place by the number of its line and by the eight words that begin there, copied exactly as listed, so a program can find it; copy fewer when the line ends sooner. A region or piece begins at the first word of its heading, the chapter or section number included. Leave out whatever stands before that word on its line, such as a page mark, a row of dashes or the end of the sentence before. Never invent a line.
+
+{
+  "source_class": "canonical" (a published literary or classic work), "published" (a paper, article, or report), or "authored" (a person's own notes, email, letters, drafts),
+  "title": {"index": n, "text": "...", "title": "the title as it should read"} or null,
+  "author": {"index": n, "text": "...", "name": "the person's name as it should read"} or null,
+  "date": {"index": n, "text": "...", "value": "..."} or null: the line stating when the work itself was written, or first published when that is all the file gives; never the date of a translation, an edition, a transcription or an ebook; null when the file states none. Write the value as YYYY, YYYY-MM or YYYY-MM-DD; a year before the common era is a signed year counting a year zero, so 1 BC is 0000 and 2 BC is -0001; put ~ after an approximate date, and write a range as its two ends joined by /,
+  "regions": [{"index": n, "text": "...", "kind": "..."}, ...],
+  "pieces": [{"index": n, "text": "..."}, ...]
+}
+
+Regions tile the document in order, each running from its line to the next region's line; the first region begins at line 0. Kinds: "front_matter" (publisher notices, the contents list, transcriber's or translator's notes; an author's own preface or introduction is body), "body" (the work itself), "notes" (footnotes, endnotes, commentary, wherever they fall), "references" (a bibliography or reference list), "appendix" (the work's own appendices), "license" (ebook or license boilerplate). Give every region the document has: a scholarly edition may alternate body and notes several times, and a paper's appendices usually follow its references.
+
+Pieces are the document's own divisions: chapters, acts and scenes, sections, dated entries, poems, stories, in every region that has them. A paper's pieces are its sections, the abstract first, and its appendix sections. Point at the line where each piece begins in the text, never at its entry in the contents list. A heading that runs over two lines (a number on one line, its title on the next) is one piece: point at its first line.
+
+%s
+"""
+
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+
+def stated_date(value, line):
+    """A date the model read from a line, kept when its first year is on that line, and its month and day kept
+    only when the line names the month. None when the year is not there."""
+    m = re.fullmatch(r"(-?\d{4})(?:-(0[1-9]|1[0-2])(?:-\d\d)?)?~?(?:/-?\d{4}(?:-\d\d(?:-\d\d)?)?~?)?", value)
+    if not m:
+        return None
+    year = int(m[1])
+    if str(year if year > 0 else 1 - year) not in line:
+        return None
+    if m[2] and not (MONTHS[int(m[2]) - 1] in line.lower() or re.search(rf"\b0?{int(m[2])}\b", line)):
+        return m[1]
+    return value
+
+
+def outline(doc, model, effort, calls, room=1_048_576):
+    """The document with its source class, title, author and date, and its pieces in order, which cover the text.
+    A piece starts where each region and each piece the model points at begins. It has its heading's line as its
+    label, the kind of the region it lies in, and the document's date. A pointer to no line is dropped and flagged.
+    A document whose prompt is over `room` characters, the most Codex takes, is flagged and left as one piece."""
+    text, spans = doc["text"], number(doc["text"])
+    lines = [" ".join(text[s:e].split()) for s, e in spans]
+    prompt = OUTLINE % "\n".join(f"[{i}] {line}" for i, line in enumerate(lines))
+    if len(prompt) > room:
+        return {**doc, "author": None, "flags": doc["flags"] + [f"too long: {len(prompt):,} characters for one call"],
+                "pieces": [{"start": 0, "label": "whole document", "kind": "whole", "occurred_at": None}]}
+    said = ask(prompt, OUTLINE_SHAPE, "outline", model, effort, calls)
+
+    about = {k: said[k] and locate(said[k], text, spans, loose=True) for k in ("title", "author", "date")}
+    regions = [locate(p, text, spans) for p in said["regions"]]
+    heads = [locate(p, text, spans) for p in said["pieces"]]
+    lost = Counter([k for k in about if said[k] and not about[k]]
+                   + ["region" for at in regions if not at] + ["piece" for at in heads if not at])
+    date = stated_date(said["date"]["value"], lines[about["date"][0]]) if about["date"] else None
+
+    regions = sorted((at[1], p["kind"]) for at, p in zip(regions, said["regions"]) if at)
+    regions[0] = (0, regions[0][1])
+    labels = {start: " ".join(text[start:spans[line][1]].split()) for line, start in filter(None, heads)}
+    pieces = []
+    for start in sorted({s for s, _ in regions} | set(labels)):
+        kind = [k for s, k in regions if s <= start][-1]
+        label = labels.get(start) or ("opening" if kind == "body" else kind.replace("_", " "))
+        pieces.append({"start": start, "label": label, "kind": kind, "occurred_at": date})
+    return {**doc, "source_class": doc["source_class"] or said["source_class"],
+            "title": said["title"]["title"] if about["title"] else None,
+            "author": said["author"]["name"] if about["author"] else None, "pieces": pieces,
+            "flags": doc["flags"] + [f"pointers: {n} {k} matched no line" for k, n in lost.items()]}
 
 
 def split(text, pieces, cap=4000):
