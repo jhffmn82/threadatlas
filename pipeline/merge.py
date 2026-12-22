@@ -1,6 +1,7 @@
 """Step 2: every document's records to one store."""
 import collections
 import json
+import math
 import re
 import sqlite3
 import unicodedata
@@ -411,6 +412,21 @@ def index(db, docs, extracted, path):
     db.execute("insert into vec_header values ('BAAI/bge-small-en-v1.5', 384)")
     numpy.save(Path(path).with_suffix(".npy"), embed([row[3] for row in meanings]).astype(numpy.float16))
     db.commit()
+
+
+def weigh(docs, entities, graph):
+    """{work: {parent: weight}} for every document but the chats: how much of the work is about each parent, and how rare
+    the parent is. An entity counts 1, and 1 more for each fact. A weight is the parent's share of its work's count times
+    the root of its rarity, the log of all documents over those that hold it. How related two works are is the sum, over
+    the parents they share, of one's weight times the other's."""
+    counts = {doc_id: collections.Counter() for doc_id, doc in docs.items() if not doc["chat"]}
+    for key, parent in graph["parent"].items():
+        if key[0] in counts:
+            counts[key[0]][parent] += 1 + len(entities[key]["facts"])
+    rarity = {parent: max(0, math.log(len(docs) / (1 + len({doc_id for doc_id, _ in members}))))
+              for parent, members in graph["members"].items()}
+    return {doc_id: {parent: n / count.total() * math.sqrt(rarity[parent]) for parent, n in count.items()}
+            for doc_id, count in counts.items()}
 
 
 def merge(extracted, ingested, out, model, light, calls, route=codex):
