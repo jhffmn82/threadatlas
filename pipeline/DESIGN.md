@@ -38,8 +38,9 @@ Shared, in `shared.py`:
 | `records` | Read and write each record type, with its fields named in one place. | every stage |
 | `sentences` | The start and end of each sentence of a text. | extractor, `cut` |
 | `cut` | Cut a text into even parts of about a given number of words, each cut at a natural break. | extractor, ingestor |
-| `find` | Find a quote in a text and return where it is. | extractor, ingestor, merge |
-| `embed` | Text to vector, each text once. | ingestor, merge, retrieval |
+| `find` | Find a quote in a text and return where it is and how it was found, or why it was not. | ingestor |
+| `surface_spans` | Each place a name stands in a text as whole words. | ingestor |
+| `embed` | Text to vector. | ingestor, merge, retrieval |
 
 `ask` reaches the model through the Codex command line on a ChatGPT subscription. The route is one function, and
 no other code knows which it is.
