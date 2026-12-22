@@ -6,8 +6,10 @@ import sqlite3
 import subprocess
 import tempfile
 import threading
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from functools import lru_cache
 from pathlib import Path
 
 TYPES = {"object": dict, "array": list, "string": str, "integer": int, "number": (int, float)}
@@ -120,3 +122,59 @@ def cut(text, cap):
                 break
         cuts.append(min(near, key=lambda b: abs(b - even)))
     return list(zip(cuts, cuts[1:] + [len(text)]))
+
+
+QUOTE_MARKS = str.maketrans("‘’“”", "''\"\"")
+HYPHENS = "-‐‑‒–—−\u00ad"
+PIECE = re.compile(rf"(?<=[^\W\d_])-\r?\n(?=[^\W\d_])|([{HYPHENS}]*\s[{HYPHENS}\s]*)|[{HYPHENS}]+|(.)")
+
+
+@lru_cache(maxsize=128)
+def plain(text):
+    """A text in lower case with single spaces, straight quote marks and no hyphens, and where in `text` each of
+    its characters is. A word broken at a hyphen by a line end is whole again."""
+    out = [(c, m.start()) for m in PIECE.finditer(text.translate(QUOTE_MARKS))
+           for c in (" " if m[1] else unicodedata.normalize("NFKC", m[2] or "").casefold())]
+    return "".join(c for c, _ in out), [at for _, at in out]
+
+
+def surface_spans(text, surface):
+    """The (start, end) of each place a name stands in a text as whole words, both read as `plain` gives them."""
+    (flat, at), name = plain(text), plain(surface)[0].strip()
+    return [(at[m.start(1)], at[m.end(1) - 1] + 1)
+            for m in re.finditer(rf"(?<!\w)(?=({re.escape(name)})(?!\w))", flat)] if name else []
+
+
+def find(text, quote):
+    """Where a quote is in a text, as (start, end, how): `exact`; `normalised`, as `plain` gives both; `unwrapped`,
+    without the quote marks around it; or `words`, the longest run of its words, at least 85% of them, that a
+    passage at most three words longer than the quote holds in order. Else (None, None, why): `empty`,
+    `paraphrase` when 70% of its words are in the text in order, or `not_found`."""
+    quote = quote.strip()
+    if not quote:
+        return None, None, "empty"
+    if quote in text:
+        return text.index(quote), text.index(quote) + len(quote), "exact"
+    (flat, at), wanted = plain(text), plain(quote)[0].strip()
+    if wanted and wanted in flat:
+        start = flat.index(wanted)
+        return at[start], at[start + len(wanted) - 1] + 1, "normalised"
+    straight = quote.translate(QUOTE_MARKS)
+    bare = re.sub(r"(?s)^'(.*)'$|^\"|\"$", r"\1", straight).strip()
+    if bare != straight and surface_spans(text, bare):
+        return *surface_spans(text, bare)[0], "unwrapped"
+    words, have = re.findall(r"\w+", plain(bare)[0]), list(re.finditer(r"\w+", flat))
+    for size in range(len(words), max(4, -(-len(words) * 85 // 100)) - 1, -1):
+        hits = []
+        for k in range(len(words) - size + 1):
+            for i in range(len(have)):
+                if have[i][0] == words[k]:
+                    rest = iter(range(i, min(i + len(words) + 3, len(have))))
+                    last = [next((j for j in rest if have[j][0] == word), None) for word in words[k:k + size]][-1]
+                    if last is not None:
+                        hits.append((last - i, i, last))
+        if hits:
+            _, i, j = min(hits)
+            return at[have[i].start()], at[have[j].end() - 1] + 1, "words"
+    rest = iter([m[0] for m in have])
+    return None, None, "paraphrase" if sum(word in rest for word in words) >= 0.7 * max(1, len(words)) else "not_found"
