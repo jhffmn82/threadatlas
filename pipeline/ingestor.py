@@ -586,3 +586,83 @@ RECORDS:
     for e, (text, kind) in zip(majors, run_all(one, majors)):
         e["abstract"], e["kind"] = text, kind or e["kind"]
     return abstract, out
+
+
+CLAIM_SHAPE = {"type": "object", "required": ["facts"], "properties": {
+    "unsupported": {"type": "array"},
+    "facts": {"type": "array", "items": {"type": "object", "required": ["predicate", "object", "from"], "properties": {
+        "predicate": {"type": "string"}, "object": {"type": "string"}, "qualifiers": {"type": ["string", "null"]},
+        "from": {"type": "array"}}}}}}
+
+
+def landed(read, entities, chat):
+    """{entity index: [(fact, direction, unit label)]} for the major entities, and the same under "doc" for
+    the document. A fact lands on its subject when that is major ("forward"). A fact about a minor entity
+    lands on its object when that is a major entity ("inverse"), except in a chat; any other lands on the
+    document ("mentioned")."""
+    index_of = {tuple(member): e["index"] for e in entities for member in e["members"]}
+    out = {e["index"]: [] for e in entities if e["major"]}
+    out["doc"] = []
+    for unit, _, stated in read:
+        for f in stated:
+            subject = index_of[(unit["position"], f["subject"])]
+            obj = index_of.get((unit["position"], f["object"])) if f["object_is_entity"] else None
+            if subject in out:
+                out[subject].append((f, "forward", unit["label"]))
+            elif obj in out and not chat:
+                out[obj].append((f, "inverse", unit["label"]))
+            else:
+                out["doc"].append((f, "mentioned", unit["label"]))
+    return out
+
+
+def numbered(listed, n):
+    """The numbers a reply lists, as distinct integers from 1 to n."""
+    out = []
+    for x in listed:
+        x = int(x) if str(x).strip().isdigit() else 0
+        if 1 <= x <= n and x not in out:
+            out.append(x)
+    return out
+
+
+def claims(read, entities, min_facts, model, calls, route):
+    """{entity index: {"claims", "unsupported"}} for each major entity with at least `min_facts` facts, in a
+    document of more than one unit. One call sees the entity's facts, numbered, each with its unit and its
+    quote, then its cells. It returns the entity's claims, each with the numbers of the facts it was made
+    from, and the numbers of the facts their own passages do not state. Those facts are `unsupported`, by
+    fact id, and stand behind no claim; a claim with no other fact behind it is left out."""
+    newline = "\n"
+    its = landed(read, entities, False)
+
+    def one(e):
+        listing = [f"{n}. " + (f"{e['name']} {f['predicate']} {f['object']}" if direction == "forward"
+                               else f"(inverse) {f['subject']} {f['predicate']} {e['name']}")
+                   + (f" [{f['qualifiers']}]" if f["qualifiers"] else "") + f"  ({label}: \"{' '.join(f['quote'].split())}\")"
+                   for n, (f, direction, label) in enumerate(its[e["index"]], 1)]
+        reply = ask(f"""Below is everything one document says about one entity, {e['name']} ({', '.join(e['kinds'])}): its facts, numbered, each with the unit it came from and the words it rests on, then its narrative cells in reading order. The units were read one at a time, so the facts repeat, overlap and sometimes disagree, and some are stated from the side of a lesser thing (marked inverse: the entity is the object of that statement).
+
+Write the entity's consolidated record:
+- "facts": each durable relationship or fact stated once, with "predicate" (lowercase_snake_case, present tense, as the listed facts name it), "object" (a string), "qualifiers" (one short phrase for role, manner or condition, as a string, else null; never an object), and "from": the numbers of every listed fact it is drawn from. A fact drawn from nothing listed is not allowed.
+- "unsupported": the numbers of listed facts whose own passage does not state them (a loose citation that says something else, or only part of it); draw on none of these.
+
+Return JSON {{"facts": [...], "unsupported": [...]}}
+
+FACTS:
+{newline.join(listing)}
+
+CELLS:
+{newline.join(e['cells']) or '(none)'}""",
+                    CLAIM_SHAPE, "claims", model, "medium", calls, route)
+        ids = [f["fact_id"] for f, _, _ in its[e["index"]]]
+        unsupported = [ids[n - 1] for n in numbered(reply.get("unsupported", []), len(ids))]
+        made = []
+        for item in reply["facts"]:
+            behind = [ids[n - 1] for n in numbered(item["from"], len(ids)) if ids[n - 1] not in unsupported]
+            if behind:
+                made.append({"predicate": snake(item["predicate"]) or "related_to",
+                             "object": item["object"], "qualifiers": item.get("qualifiers") or None, "facts": behind})
+        return {"claims": made, "unsupported": unsupported}
+
+    judged = [e for e in entities if e["major"] and len(read) > 1 and len(its[e["index"]]) >= min_facts]
+    return {e["index"]: result for e, result in zip(judged, run_all(one, judged))}
