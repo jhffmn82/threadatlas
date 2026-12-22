@@ -2,6 +2,7 @@
 import json
 import re
 import sqlite3
+import unicodedata
 from pathlib import Path
 
 from shared import read_records
@@ -54,8 +55,9 @@ def load(extracted, ingested, path):
 
 
 def fold(text):
-    """Lowercase words joined by single spaces: the form two names are matched in."""
-    return " ".join(re.findall("[a-z0-9]+", text.casefold()))
+    """Lowercase words joined by single spaces, accents dropped: the form two names are matched in."""
+    letters = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return " ".join(re.findall(r"\w+", letters.casefold()))
 
 
 def read(db, ingested):
