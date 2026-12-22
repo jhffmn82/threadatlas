@@ -1,5 +1,6 @@
 """A question to the records that answer it, packed for a reader."""
 import collections
+import functools
 import json
 import re
 import sqlite3
@@ -156,12 +157,21 @@ def whole_words(text, start, end):
 
 
 def read_fact(store, record):
-    """A fact's row, with its unit's kind and its passage: the (document, start, end) of the text it was read from.
-    That is its whole turn in a chat, else the paragraph of its unit that holds its quote, or in a paragraph over
-    PASSAGE characters the quote and half of PASSAGE on each side. A fact with no quote has no passage."""
-    row = store["db"].execute("select fact.*, unit.kind from fact left join unit using (unit_id) "
-                              "where (fact.doc_id, fact_id) = (?, ?)", record[1:])
+    """A fact's row, with its unit's kind, its line and its passage. Its line says it in words, with its entities'
+    names. Its passage is the (document, start, end) of the text it was read from: its whole turn in a chat, else the
+    paragraph of its unit that holds its quote, or in a paragraph over PASSAGE characters the quote and half of
+    PASSAGE on each side. A fact with no quote has no passage."""
+    row = store["db"].execute(
+        "select fact.*, unit.kind, s.name subject_is, o.name object_is from fact left join unit using (unit_id) "
+        "left join node s on (s.doc_id, s.node_id) = (fact.doc_id, subject) "
+        "left join node o on object_is_node and (o.doc_id, o.node_id) = (fact.doc_id, object) "
+        "where (fact.doc_id, fact_id) = (?, ?)", record[1:])
     fact = dict(zip([column[0] for column in row.description], row.fetchone()), passage=None)
+    subject = fact["subject_name"] if fact["direction"] == "mentioned" else fact["subject_is"]
+    said = [subject, fact["predicate"].replace("_", " "), fact["object_is"] or fact["object"]]
+    fact["line"] = " ".join(said[::-1] if fact["direction"] == "inverse" else said)
+    if fact["qualifiers"]:
+        fact["line"] += f" ({fact['qualifiers']})"
     if fact["quote"]:
         text, (first, last) = store["texts"][fact["doc_id"]], store["bounds"][fact["unit_id"]]
         start, end = first, last
@@ -174,6 +184,39 @@ def read_fact(store, record):
                                          min(last, fact["quote_end"] + PASSAGE // 2))
         fact["passage"] = (fact["doc_id"], start, end)
     return fact
+
+
+def text_of(store, record):
+    """What a record says: a fact's line and its quote, or the text of a cell, an abstract or a chunk."""
+    kind, doc_id, _ = record
+    if kind == "fact":
+        fact = read_fact(store, record)
+        return f"{fact['line']} {fact['quote'] or ''}"
+    if kind == "chunk":
+        [(start, end)] = store["db"].execute(
+            "select start, end from chunk where (doc_id, chunk_id) = (?, ?)", record[1:])
+        return store["texts"][doc_id][start:end]
+    name = {"cell": "node_id || '@' || unit_id", "abstract": "node_id"}[kind]
+    return store["db"].execute(f"select text from {kind} where doc_id = ? and {name} = ?", record[1:]).fetchone()[0]
+
+
+@functools.cache
+def reranker():
+    from fastembed.rerank.cross_encoder import TextCrossEncoder
+    return TextCrossEncoder("Xenova/ms-marco-MiniLM-L-6-v2")
+
+
+def rerank(store, question, pool):
+    """Revalues `pool` by two rankings of it, joined as `fuse` joins its lists: by the values it has, and by how well
+    each record answers the question, which the reranker scores by reading the two together."""
+    text = {record: text_of(store, record) for record in pool}
+    records = sorted(pool, key=lambda record: len(text[record]))    # texts of like length are scored faster together
+    answers = dict(zip(records, reranker().rerank(question, [text[record] for record in records], batch_size=8)))
+    value = collections.Counter()
+    for worth in (pool, answers):
+        for rank, record in enumerate(sorted(pool, key=lambda record: (-worth[record], record)), 1):
+            value[record] += 1 / (K + rank)
+    pool.update(value)
 
 
 def bundle(store, pool):
