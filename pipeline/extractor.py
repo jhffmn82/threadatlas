@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pymupdf
 
-from shared import ask, cut, run_all, sentences, write_records
+from shared import ask, codex, cut, run_all, sentences, write_records
 
 
 def chat_turns(obj):
@@ -167,7 +167,7 @@ def stated_date(value, line):
     return value
 
 
-def outline(doc, model, effort, calls, room=1_048_576):
+def outline(doc, model, effort, calls, route=codex, room=1_048_576):
     """The document with its source class, title, author and date, and its pieces in order, which cover the text.
     A piece starts where each region and each piece the model points at begins. It has its heading's line as its
     label, the kind of the region it lies in, and the document's date. A pointer to no line is dropped and flagged.
@@ -178,7 +178,7 @@ def outline(doc, model, effort, calls, room=1_048_576):
     if len(prompt) > room:
         return {**doc, "author": None, "flags": doc["flags"] + [f"too long: {len(prompt):,} characters for one call"],
                 "pieces": [{"start": 0, "label": "whole document", "kind": "whole", "occurred_at": None}]}
-    said = ask(prompt, OUTLINE_SHAPE, "outline", model, effort, calls)
+    said = ask(prompt, OUTLINE_SHAPE, "outline", model, effort, calls, route)
 
     about = {k: said[k] and locate(said[k], text, spans, loose=True) for k in ("title", "author", "date")}
     regions = [locate(p, text, spans) for p in said["regions"]]
@@ -229,7 +229,7 @@ def bodies(text, pieces):
     return [text[start:end] for start, end in zip(edges, edges[1:])]
 
 
-def merge(text, pieces, model, effort, calls, short=100):
+def merge(text, pieces, model, effort, calls, route=codex, short=100):
     """The pieces, with each one under `short` words joined to the piece before or after it when the model says it
     belongs there. Pieces of two kinds never join. A joined piece has the label of each heading in it."""
     inside = bodies(text, pieces)
@@ -239,7 +239,7 @@ def merge(text, pieces, model, effort, calls, short=100):
     shown = "\n".join(f"[{i}] {p['kind']} | {size[i]} words | {p['label']}"
                       + (f"\n    text: {' '.join(inside[i].split())}" if size[i] < short else "")
                       for i, p in enumerate(pieces))
-    said = ask(MERGE % (short, shown), MERGE_SHAPE, "merge", model, effort, calls)
+    said = ask(MERGE % (short, shown), MERGE_SHAPE, "merge", model, effort, calls, route)
     joins = {(m["index"], m["into"]) for m in said["merges"]}
 
     out = []
@@ -261,14 +261,14 @@ GROUP_SHAPE = {"required": ["units"], "properties": {"units": {"type": "array", 
     "required": ["first", "last"], "properties": {"first": {"type": "integer"}, "last": {"type": "integer"}}}}}}
 
 
-def group(text, pieces, model, effort, calls, cap=4000):
+def group(text, pieces, model, effort, calls, route=codex, cap=4000):
     """The pieces joined into units where the model says one belongs under another. Pieces of two kinds never join, and
     a group over `cap` words is left as its pieces. A unit of several pieces is labelled "first .. last"."""
     if len(pieces) == 1:
         return pieces
     size = [len(body.split()) for body in bodies(text, pieces)]
     shown = "\n".join(f"[{i}] {p['kind']} | {size[i]} words | {p['label']}" for i, p in enumerate(pieces))
-    said = ask(GROUP % (cap, shown), GROUP_SHAPE, "group", model, effort, calls)
+    said = ask(GROUP % (cap, shown), GROUP_SHAPE, "group", model, effort, calls, route)
     firsts = {u["first"] for u in said["units"]}
 
     runs = []
@@ -313,17 +313,18 @@ def write(doc, source_uri, starts):
             *({"record": "unit", **u} for u in its)]
 
 
-def extract(root, out, model, effort, calls, width=6):
+def extract(root, out, model, effort, calls, width=6, route=codex, room=1_048_576):
     """Every file under the folder `root` to `documents.jsonl` and `units.jsonl` in the folder `out`, in the order of
-    their paths, `width` files at a time. A chat with no turns is left out."""
+    their paths, `width` files at a time. A chat with no turns is left out. Every call goes through `route`, and `room`
+    is the longest prompt in characters that it takes."""
     def one(path):
         doc = load(path)
         starts = doc["units"]
         if starts is None:
-            doc = outline(doc, model, effort, calls)
+            doc = outline(doc, model, effort, calls, route, room)
             starts = split(doc["text"], doc["pieces"])
-            starts = merge(doc["text"], starts, model, effort, calls)
-            starts = group(doc["text"], starts, model, effort, calls)
+            starts = merge(doc["text"], starts, model, effort, calls, route)
+            starts = group(doc["text"], starts, model, effort, calls, route)
         return write(doc, path.relative_to(root).as_posix(), starts) if starts else []
 
     files = sorted(path for path in Path(root).rglob("*") if path.is_file())
