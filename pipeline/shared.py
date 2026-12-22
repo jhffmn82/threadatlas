@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
@@ -84,6 +85,12 @@ def ask(prompt, shape, stage, model, effort, calls, route=codex, limit=900):
         with db:
             db.execute("insert or replace into call values (?, ?, ?, ?, ?, ?)", (key, stage, model, effort, sent, text))
         return reply
+
+
+def run_all(function, items, width=16):
+    """`function` over the items side by side, the results in the items' order. An error in one stops the run."""
+    with ThreadPoolExecutor(width) as pool:
+        return list(pool.map(function, items))
 
 
 SENTENCE = re.compile(r"\S.*?(?:[.!?](?:[^\w\s]|_)*(?=\s)|(?=\s*\Z))", re.S)
