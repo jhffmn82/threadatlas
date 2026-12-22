@@ -118,6 +118,17 @@ Global merge, in `merge.py`:
 5. `describe`: a parent's name, kind and a line per instance.
 6. `index`: each fact's text, each summary and the source chunks into the keyword and vector indexes.
 
+Retrieval, in `retrieval.py`:
+
+1. `search`: the records closest to the question by meaning, and those that share its words.
+2. `fuse`: the two ranked lists to one pool of records with values.
+3. `walk`: add what the graph links to the best of the pool. A fact links to both of its entities, and a chunk to its unit.
+4. `rerank`: a cross-encoder's ranking joined with the pool's own.
+5. `bundle`: group the pool into items, such as an entity's summary in a unit with its facts there.
+6. `render`: a bundle as text: each fact's line, then the numbered passages it was read from.
+7. `pack`: whole bundles, best first, up to the token budget.
+8. `retrieve`: a question to its packet, through all of these.
+
 ## Code rules
 
 - One commit a block.
