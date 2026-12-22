@@ -35,7 +35,7 @@ Shared, in `shared.py`:
 |---|---|---|
 | `ask` | One model call: a prompt and the shape of the reply go in, a checked reply comes out, or the run stops. Each reply that fits is kept, so a rerun reads it back. | every stage |
 | `run_all` | Run many calls side by side in a rolling pool. | every stage |
-| `records` | Read and write each record type, with its fields named in one place. | every stage |
+| `write_records`, `read_records` | Write a run's records to one file a type when the run ends, and read them back. | every stage |
 | `sentences` | The start and end of each sentence of a text. | extractor, `cut` |
 | `cut` | Cut a text into even parts of about a given number of words, each cut at a natural break. | extractor, ingestor |
 | `find` | Find a quote in a text and return where it is and how it was found, or why it was not. | ingestor |
