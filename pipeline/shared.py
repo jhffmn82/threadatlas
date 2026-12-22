@@ -12,6 +12,8 @@ from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 
+import numpy
+
 TYPES = {"object": dict, "array": list, "string": str, "integer": int, "number": (int, float)}
 SLOTS = threading.Semaphore(16)     # the Codex calls that run at once
 
@@ -178,3 +180,14 @@ def find(text, quote):
             return at[have[i].start()], at[have[j].end() - 1] + 1, "words"
     rest = iter([m[0] for m in have])
     return None, None, "paraphrase" if sum(word in rest for word in words) >= 0.7 * max(1, len(words)) else "not_found"
+
+
+@lru_cache
+def embedder():
+    from fastembed import TextEmbedding
+    return TextEmbedding("BAAI/bge-small-en-v1.5")
+
+
+def embed(texts):
+    """One vector of length 1 a text, 384 wide."""
+    return numpy.array(list(embedder().embed(texts, batch_size=256)), numpy.float32).reshape(-1, 384)
