@@ -166,6 +166,7 @@ Where it differs from V1:
 - The reranker is on, and its ranking is joined with the pool's; V1 left it off, or let it replace the order.
 - A fact's line is shown with its passage; V1 showed the passage alone.
 - A chunk is headed by its unit's name and date; V1 gave its number.
+- A chunk whose text is already shown is left out; V1 printed a pointer to it.
 - The settings V1 used only for side comparisons are gone: a similarity floor, date order, passage width and searching
   by one list alone.
 
