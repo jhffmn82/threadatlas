@@ -129,6 +129,16 @@ Retrieval, in `retrieval.py`:
 7. `pack`: whole bundles, best first, up to the token budget.
 8. `retrieve`: a question to its packet, through all of these.
 
+Where it differs from V1:
+
+- A fact links to both of its entities; V1 linked it to its subject alone.
+- A chunk links to its unit's summaries, and they link to it; V1 linked a chunk only to its facts.
+- The reranker is on, and its ranking is joined with the pool's; V1 left it off, or let it replace the order.
+- A fact's line is shown with its passage; V1 showed the passage alone.
+- A chunk is headed by its unit's name and date; V1 gave its number.
+- The settings V1 used only for side comparisons are gone: a similarity floor, date order, passage width and searching
+  by one list alone.
+
 ## Code rules
 
 - One commit a block.
