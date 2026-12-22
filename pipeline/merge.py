@@ -429,6 +429,42 @@ def weigh(docs, entities, graph):
             for doc_id, count in counts.items()}
 
 
+def belongs(works, bodies, weights, docs, entities, abstracts, model, calls, route=codex):
+    """(place, reason): where in the list `bodies` the body is that a work belongs to, None when it belongs to none. `works`
+    is the work alone, or a whole body when it is bodies that are compared. One call shows every body, each with its
+    works and the names it shares."""
+    def told(body):
+        return (f"Works in it ({len(body)}): {'; '.join(called(docs[work]) for work in body[-30:])}\n"
+                f"Its first work: {abstracts.get(body[0], '')}")
+
+    sides = []
+    for n, body in enumerate(bodies, 1):
+        shared = collections.Counter()
+        for a in works:
+            for b in body:
+                for parent in weights[a]:
+                    if parent in weights[b]:
+                        shared[parent] += weights[a][parent] * weights[b][parent]
+        names = ", ".join(entities[parent]["name"] for parent, weight in shared.most_common(8) if weight) or "(none)"
+        sides.append(f"Body {n}:\n{told(body)}\nNames it shares, strongest first: {names}")
+    if len(works) == 1:
+        what, side = "a work", f"The work:\nTitle: {called(docs[works[0]])}\nAbstract: {abstracts.get(works[0], '')}"
+    else:
+        what, side = "a group of works", f"The group:\n{told(works)}"
+    newline = "\n"
+    reply = ask(f"""You are deciding which body of work in a library, if any, {what} belongs to. A body of work is a set of works a reader would shelve together: one series, one author, one literary or historical tradition, or one field of research. Works set in one invented world, or telling one tradition of stories, are one body whoever wrote them and in whatever language or form; a difference of author, language, form or period does not separate them. Its works need not treat the same question; works of one series or one field belong together even when each is about something different. Pick a body when they belong together. Pick none when the only connection is a common word, a common first name, or a broad period or form such as being old or being a novel, or when nothing connects them.
+
+{side}
+
+{(newline * 2).join(sides)}
+
+Reply with a JSON object: {{"body": <the number of the body it belongs to, the one it fits best if more than one, or 0 if none>, "reason": "<one sentence>"}}.""",
+                {"type": "object", "required": ["body", "reason"], "properties": {
+                    "body": {"type": "integer", "enum": list(range(len(bodies) + 1))}, "reason": {"type": "string"}}},
+                "shelve", model, "medium", calls, route)
+    return reply["body"] - 1 if reply["body"] else None, reply["reason"]
+
+
 def merge(extracted, ingested, out, model, light, calls, route=codex):
     """The whole stage: every document's records to one store in the folder `out`, as `threadatlas.sqlite` and
     `threadatlas.npy`, with the judge's verdicts in `verdicts.jsonl`. The model `model` judges, and `light` judges what
