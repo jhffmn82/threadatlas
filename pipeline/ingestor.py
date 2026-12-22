@@ -127,7 +127,7 @@ Above is part of a longer document; below, the entities of the section it is fro
 Return JSON {{"facts": [{{"subject", "predicate", "object", "qualifiers", "quote"}}]}} where:
 - subject: a name from ENTITIES, exactly as written
 - predicate: the relation in snake_case, present tense; is_a for what kind of thing the subject is
-- object: another entity's name exactly as written when the fact relates two entities, else a short value
+- object: another entity's name exactly as written when the fact relates two entities, else a short literal value that does not repeat the predicate; never a bare true or false
 - qualifiers: a short phrase for role, manner or condition, else null
 - quote: one continuous passage of the text that states the fact, copied exactly with nothing skipped
 - each fact is one attribute or one relationship
@@ -232,7 +232,7 @@ Return JSON {{"summary": "...", "facts": [{{"turn", "subject", "predicate", "obj
 - turn: the number in the TURN line of the turn the fact comes from
 - subject: user for what the user says of themselves; otherwise the thing the fact is about, named as that turn names it
 - predicate: the relation in snake_case, present tense
-- object: a short value, or the name of another subject
+- object: a short literal value that does not repeat the predicate, or the name of another subject; never a bare true or false
 - qualifiers: a short phrase for role, manner or condition, else null
 - quote: one continuous passage of that turn that states the fact, copied exactly with nothing skipped
 - each fact other than a stated fact is one attribute or one relationship""",
