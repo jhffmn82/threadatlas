@@ -196,3 +196,90 @@ ENTITIES: {", ".join(majors)}""",
         if entity in majors and c["text"].strip():
             kept.append({"entity": entity, "text": " ".join(c["text"].split())})
     return " ".join(reply["summary"].split()), kept
+
+
+SESSION_SHAPE = {"type": "object", "required": ["summary", "facts"],
+                 "properties": {"summary": {"type": "string"}, "facts": {"type": "array"}}}
+
+
+def name_words(name):
+    """The words of a name longer than three letters, case folded, punctuation stripped."""
+    words = ("".join(ch for ch in token if ch.isalpha()) for token in name.replace("_", " ").casefold().split())
+    return {word for word in words if len(word) > 3}
+
+
+def session(doc, units, cap, model, calls, route):
+    """(kept, rejected, summary): a chat's facts, read in one call per stretch of whole turns of at most
+    `cap` characters, and the stretches' summaries joined. A fact is kept when its turn exists, its subject
+    is the user or is named in that turn, its object is not its subject, its quote is found in that turn and
+    the turn does not have the fact already. A `stated` fact whose quote is another fact's is left out."""
+    turns = {int(u["label"].split(" ")[3]): u for u in units}
+    stretches, size = [], 0
+    for u in units:
+        if not stretches or size + u["end"] - u["start"] > cap:
+            stretches.append([])
+            size = 0
+        stretches[-1].append(u)
+        size += u["end"] - u["start"]
+    found, rejected, summaries, seen, count = [], [], [], set(), {}
+    for stretch in stretches:
+        reply = ask(f"""TEXT (a conversation between a user and an assistant; each turn opens with its SESSION ... TURN n line):
+{"".join(doc["text"][u["start"]:u["end"]] for u in stretch)}
+
+Above is one conversation, or a stretch of one. The record is the user's memory. Record two kinds of fact, and nothing else:
+- From the user's turns: what the user says about themselves, the people and things in their life, and their plans, preferences and decisions. Also, for every sentence in which the user states such a detail, one more fact with subject user, predicate stated, and the whole sentence as both its object and its quote. A question or request to the assistant is not a detail, though a detail stated inside one is.
+- From the assistant's turns: each specific name, number, amount, ratio, step or option the assistant gives this user, with the thing it is about as the subject. No descriptions, definitions or general remarks.
+
+Return JSON {{"summary": "...", "facts": [{{"turn", "subject", "predicate", "object", "qualifiers", "quote"}}]}} where:
+- summary: the conversation in 3-5 sentences, naming what the user said about themselves
+- turn: the number in the TURN line of the turn the fact comes from
+- subject: user for what the user says of themselves; otherwise the thing the fact is about, named as that turn names it
+- predicate: the relation in snake_case, present tense
+- object: a short value, or the name of another subject
+- qualifiers: a short phrase for role, manner or condition, else null
+- quote: one continuous passage of that turn that states the fact, copied exactly with nothing skipped
+- each fact other than a stated fact is one attribute or one relationship""",
+                    SESSION_SHAPE, "session", model, "medium", calls, route)
+        summaries.append(" ".join(reply["summary"].split()))
+        for item in reply["facts"]:
+            if not isinstance(item, dict) or not all(isinstance(item.get(k), str) for k in ("subject", "predicate", "object", "quote")):
+                continue
+            unit = turns.get(item["turn"]) if isinstance(item.get("turn"), int) else None
+            written, obj = item["subject"].strip(), item["object"].strip()
+            subject = "user" if written.casefold() == "user" else written
+            predicate = snake(item["predicate"]) or "related_to"
+            rejection = {"subject": written, "predicate": predicate, "object": obj, "quote": item["quote"][:160]}
+            if unit is None:
+                rejected.append({"unit_id": stretch[0]["unit_id"], **rejection, "category": "not_found"})
+                continue
+            text = doc["text"][unit["start"]:unit["end"]]
+            start, end, how = find(text, item["quote"])
+            if subject != "user" and subject.casefold() not in text.casefold() and not name_words(subject) & name_words(text):
+                why = "unlisted_subject"
+            elif norm(obj) == norm(subject):
+                why = "self_reference"
+            elif start is None:
+                why = how
+            elif (unit["unit_id"], subject, predicate, norm(obj)) in seen:
+                why = "duplicate"
+            else:
+                seen.add((unit["unit_id"], subject, predicate, norm(obj)))
+                count[unit["unit_id"]] = count.get(unit["unit_id"], 0) + 1
+                qualifiers = item.get("qualifiers")
+                found.append({"fact_id": f"{doc['doc_id'][:8]}:u{unit['position']}:f{count[unit['unit_id']]}", "subject": subject,
+                             "predicate": predicate, "object": obj, "object_is_entity": False,
+                             "qualifiers": " ".join(qualifiers.split()) or None if isinstance(qualifiers, str) else None,
+                             "unit_id": unit["unit_id"], "quote": text[start:end], "quote_start": unit["start"] + start,
+                             "quote_end": unit["start"] + end, "matched_by": how})
+                continue
+            rejected.append({"unit_id": unit["unit_id"], **rejection, "category": why})
+    subjects = {f["subject"] for f in found}
+    others = {(f["quote_start"], f["quote_end"]) for f in found if f["predicate"] != "stated"}
+    kept = []
+    for f in found:
+        if f["predicate"] == "stated" and (f["quote_start"], f["quote_end"]) in others:
+            rejected.append({"unit_id": f["unit_id"], "subject": f["subject"], "predicate": "stated", "object": f["object"],
+                             "quote": f["quote"][:160], "category": "duplicate"})
+        else:
+            kept.append({**f, "object_is_entity": f["object"] in subjects})
+    return kept, rejected, " ".join(summaries) or None
