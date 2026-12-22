@@ -42,10 +42,11 @@ ENTITY_SHAPE = {"type": "object", "required": ["entities"], "properties": {"enti
         "salience": {"type": ["string", "null"]}}}}}}
 
 
-def entities(doc, unit, model, calls, route):
+def entities(doc, unit, around, model, calls, route):
     """(kept, dropped): the entities the model names in a unit, in one call. An entity is kept when its
     name or one of its surface forms is found in the unit's text as whole words. An occurrence belongs
-    to the first entity listed that has it, and an entity left with none is dropped."""
+    to the first entity listed that has it, and an entity left with none is dropped. `passage` is about
+    `around` words of the text, half before the place of its longest surface form and half from there on."""
     text = doc["text"][unit["start"]:unit["end"]]
     reply = ask(f"""TEXT ({unit['label']}):
 {text}
@@ -74,8 +75,11 @@ Return JSON {{"entities": [{{"name", "named", "kind", "salience", "surface_forms
                 spans += free
         if spans:
             claimed.update(spans)
+            at = max(spans, key=lambda span: span[1] - span[0])[0]
+            passage = text[:at].split()[-(around // 2):] + text[at:].split()[:around // 2]
             kept.append({"name": name, "named": e["named"], "kind": e["kind"].lower(),
-                         "major": (e.get("salience") or "").strip().casefold() == "major", "forms": forms, "mentions": len(spans)})
+                         "major": (e.get("salience") or "").strip().casefold() == "major", "forms": forms, "mentions": len(spans),
+                         "passage": " ".join(passage)})
         else:
             dropped.append({"name": name, "category": "span_claimed" if found else "no_surface_form",
                             "why": "every span already claimed by an earlier entity" if found else "no surface form in unit",
@@ -395,7 +399,8 @@ def dossier(members):
         f"facts: {'; '.join(sorted({x for l in members for x in l['facts']})[:10]) or '(none)'}",
         f"relations: {'; '.join(sorted({x for l in members for x in l['relations']})[:10]) or '(none)'}",
         f"with: {', '.join(sorted({n for l in members for n in l['with']})[:10]) or '(nothing)'}",
-        f"units: {', '.join(str(u) for u in sorted({l['ui'] for l in members}))}"])
+        f"units: {', '.join(str(u) for u in sorted({l['ui'] for l in members}))}",
+        f"text: {' / '.join(l['passage'] for l in sorted(members, key=lambda l: l['ui'])[:3])}"])
 
 
 def reconcile(read, similar_enough, max_tries, pairs_per_call, model, calls, route):
@@ -418,7 +423,7 @@ def reconcile(read, similar_enough, max_tries, pairs_per_call, model, calls, rou
                             "is_a": [f["object"] for f in its if f["predicate"] == "is_a"],
                             "facts": [fact_text(f) for f in its],
                             "relations": [f"{f['predicate']} {f['object']}" for f in its if f["object_is_entity"]],
-                            "with": {x["name"] for x in listed} - {e["name"]}})
+                            "with": {x["name"] for x in listed} - {e["name"]}, "passage": e["passage"]})
     vectors = embed([f"{l['name']} ({l['kind']}): " + "; ".join(l["facts"][:10]) for l in locals_])
     sims = vectors @ vectors.T
     parent = list(range(len(locals_)))
@@ -488,17 +493,12 @@ def reconcile(read, similar_enough, max_tries, pairs_per_call, model, calls, rou
             break
         for k in range(0, len(queue), pairs_per_call):
             batch = queue[k:k + pairs_per_call]
-            number = {r: n for n, r in enumerate(sorted({r for pair in batch for r in pair}), 1)}
-            newline = "\n"
-            reply = ask(f"""Below are numbered dossiers of entities read from different units of one document, then PAIRS of them. For each pair, decide whether the two are the same individual thing. Weigh what each is called, what it is said to be, its facts and, above all, who and what it relates to. Kinds are per-unit guesses and often differ for the same thing.
+            pairs = "\n\n".join(f"PAIR {n}\n\nA\n{dossier(members[a])}\n\nB\n{dossier(members[b])}" for n, (a, b) in enumerate(batch, 1))
+            reply = ask(f"""Below are PAIRS of entities read from different units of one document, each with a dossier. For each pair, decide whether the two are the same individual thing. Weigh what each is called, what it is said to be, its facts, the text around one mention of it and, above all, who and what it relates to. Kinds are per-unit guesses and often differ for the same thing.
 
 Return JSON {{"verdicts": [{{"pair": n, "verdict": "same" | "different", "reason": "one sentence"}}]}}
 
-DOSSIERS
-{(newline * 2).join(f"[{n}]{newline}{dossier(members[r])}" for r, n in number.items())}
-
-PAIRS
-{newline.join(f"PAIR {n}: [{number[a]}] and [{number[b]}]" for n, (a, b) in enumerate(batch, 1))}""",
+{pairs}""",
                         JUDGE_SHAPE, "judge", model, "medium", calls, route)
             verdicts = {}
             for v in reply["verdicts"]:
@@ -816,8 +816,8 @@ def write(doc, excluded, read, told, lost, entities, abstract, claimed, flagged,
     return [{"doc_id": doc["doc_id"], **record} for record in out]
 
 
-def ingest(doc, reader, judge, calls, route, skip_words=500, fact_words=500, chat_chars=40000, similar_enough=0.35,
-           max_tries=5, pairs_per_call=10, abstract_words=400, min_facts=4, facts_per_check=60):
+def ingest(doc, reader, judge, calls, route, skip_words=500, fact_words=500, chat_chars=40000, around=40,
+           similar_enough=0.35, max_tries=5, pairs_per_call=10, abstract_words=400, min_facts=4, facts_per_check=60):
     """One document's records, start to finish. The model `reader` reads the text and checks the facts; the
     model `judge` joins entities and writes the abstracts and the claims. A chat is read over all its turns
     at once, its abstract is its reading's summary, and it gets no claims. In any other document the units
@@ -833,7 +833,7 @@ def ingest(doc, reader, judge, calls, route, skip_words=500, fact_words=500, cha
         lost = [{"stage": "facts", **x} for x in rejected]
     else:
         def one(unit):
-            listed, dropped = entities(doc, unit, reader, calls, route)
+            listed, dropped = entities(doc, unit, around, reader, calls, route)
             stated, rejected, summary, its = [], [], None, []
             if listed:
                 stated, rejected = facts(doc, unit, listed, fact_words, reader, calls, route)
