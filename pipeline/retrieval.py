@@ -302,13 +302,15 @@ def tokenizer():
 
 
 def pack(store, bundles, budget, items=None):
-    """(the bundles as text, their size in tokens): the bundles in their order, each whole, leaving out one that
-    would go over `budget` tokens, and at most `items` of them."""
+    """(the bundles as text, their size in tokens): the bundles in their order, each whole, leaving out a chunk
+    already shown and one that would go over `budget` tokens, and at most `items` of them."""
     packet, used, shown, previous = [], 0, {}, None
     for head, facts in bundles:
         if len(packet) == items:
             break
         text, after, top = render(store, head, facts, shown, previous)
+        if head[0] == "chunk" and after == shown:
+            continue
         size = len(tokenizer().encode(text, disallowed_special=()))
         if used + size <= budget:
             packet.append(text)
