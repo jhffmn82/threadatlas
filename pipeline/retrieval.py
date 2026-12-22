@@ -13,6 +13,7 @@ K = 60            # reciprocal rank fusion's constant
 FRONTIER = 20     # records a step of the walk goes on from
 STEP = 10         # records a step takes along one kind of link
 DISCOUNT = 0.8    # what each step takes a record's similarity down to
+PASSAGE = 500     # the longest paragraph shown whole with a fact, in characters
 
 
 def open_store(folder, extracted):
@@ -138,3 +139,50 @@ def walk(store, pool, score, docs, hops):
         start = best(new)[:FRONTIER]
     for rank, record in enumerate(best(reached), 1):
         pool[record] = 1 / (K + rank) + 1e-12 * near(record)
+
+
+def whole_words(text, start, end):
+    """The span with each end moved in to the nearest space, so that no word is split."""
+    while 0 < start < end and not re.search(r"\s", text[start - 1:start + 1]):
+        start += 1
+    while start < end < len(text) and not re.search(r"\s", text[end - 1:end + 1]):
+        end -= 1
+    return start, end
+
+
+def read_fact(store, record):
+    """A fact's row, with its unit's kind and its passage: the (document, start, end) of the text it was read from.
+    That is its whole turn in a chat, else the paragraph of its unit that holds its quote, or in a paragraph over
+    PASSAGE characters the quote and half of PASSAGE on each side. A fact with no quote has no passage."""
+    row = store["db"].execute("select fact.*, unit.kind from fact left join unit using (unit_id) "
+                              "where (fact.doc_id, fact_id) = (?, ?)", record[1:])
+    fact = dict(zip([column[0] for column in row.description], row.fetchone()), passage=None)
+    if fact["quote"]:
+        text, (first, last) = store["texts"][fact["doc_id"]], store["bounds"][fact["unit_id"]]
+        start, end = first, last
+        if fact["kind"] not in ("user", "assistant"):
+            blank = ("\n\n", "\r\n\r\n")
+            start = max(first, *(text.rfind(line, first, fact["quote_start"]) for line in blank))
+            end = min([last] + [at for line in blank if (at := text.find(line, fact["quote_end"], last)) != -1])
+            if end - start > PASSAGE:
+                start, end = whole_words(text, max(first, fact["quote_start"] - PASSAGE // 2),
+                                         min(last, fact["quote_end"] + PASSAGE // 2))
+        fact["passage"] = (fact["doc_id"], start, end)
+    return fact
+
+
+def bundle(store, pool):
+    """The pool as bundles, the best first, each its head record and its facts in source order. A cell heads the
+    facts of its entity in its unit. The other facts go by passage, each group under its best fact. An abstract or a
+    chunk is a bundle alone. A bundle is worth its best record."""
+    groups, bundles = {record: [] for record in pool if record[0] != "fact"}, []
+    for record in sorted(record for record in pool if record[0] == "fact"):
+        fact = read_fact(store, record)
+        cell = ("cell", fact["doc_id"], f"{fact['subject']}@{fact['unit_id']}")
+        groups.setdefault(cell if cell in pool else fact["passage"] or record, []).append((record, fact))
+    for group, facts in groups.items():
+        records = [record for record, _ in facts] + [group] * (group in pool)
+        head = group if group in pool else min(records, key=lambda record: (-pool[record], record))
+        facts.sort(key=lambda pair: pair[1]["quote_start"] or 0)
+        bundles.append((-max(pool[record] for record in records), head, [fact for _, fact in facts]))
+    return [(head, facts) for _, head, facts in sorted(bundles, key=lambda b: b[:2])]
