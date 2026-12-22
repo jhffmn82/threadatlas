@@ -96,7 +96,7 @@ Where it differs from V1:
 - The judge says same or different; V1 also let it say unsure and asked again.
 - A node keeps every name its entity had; V1 kept twelve.
 - An abstract is at most 400 words; V1 also held it to half the length of its records.
-- There are no attributes or contradictions.
+- There are no attributes, contradictions or candidate records.
 - A fact about a minor entity that points at no major one is stored on the document as `mentioned`, with its
   unit; V1 did this only in chats.
 - `verify` records which pass dropped a fact.
