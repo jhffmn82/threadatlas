@@ -83,6 +83,52 @@ def number(text):
     return lines
 
 
+def norm(text):
+    return " ".join(text.split()).casefold()
+
+
+def names(line, copy, loose=False):
+    """Whether a copy names a line: it is the line, the line's first eight words, or a run of five or more words
+    inside it. A loose copy may be any part of the line."""
+    if copy in (line, " ".join(line.split()[:8])) or loose and copy in line:
+        return True
+    w, l = re.findall(r"[^\W_]+", copy), re.findall(r"[^\W_]+", line)
+    return len(w) >= 5 and any(l[i:i + len(w)] == w for i in range(len(l) - len(w) + 1))
+
+
+def locate(pointer, text, spans, loose=False, window=5):
+    """Where a pointer, a line's number and the words copied from it, points: the number of the line the copy
+    names and the place in the text where the copied words begin. The copy is looked for at the line numbered,
+    then at the nearest of the lines within `window`, then as the one line of the text it names, then as the one
+    place where a copy that runs over lines is found. None when it is at none of them."""
+    line = lambda j, n=1: norm(" ".join(text[s:e] for s, e in spans[j:j + n]))
+    given = norm(pointer["text"])
+    bare = re.sub(r"\s*(\.\.\.|…)$", "", re.sub(r"^\[\d+\]\s*", "", given))       # without "[n]" and a closing "..."
+    copies = [c for c in (given, bare) if c]
+
+    def at(j):
+        return any(names(line(j), c, loose) or c == line(j, 2)
+                   or len(c.split()) >= 5 and 0 <= line(j, 3).find(c) < len(line(j)) for c in copies)
+
+    near = [j for d in range(window + 1) for j in (pointer["index"] - d, pointer["index"] + d) if 0 <= j < len(spans)]
+    found = next((j for j in near if at(j)), None)
+    if found is None:
+        hits = [j for j in range(len(spans)) if any(names(line(j), c) for c in copies)]
+        for c in copies:
+            if len(hits) != 1 and len(c.split()) >= 5:
+                places = re.finditer(r"\s+".join(map(re.escape, c.split()[:12])), text, re.I)
+                hits = [max(j for j, (s, _) in enumerate(spans) if s <= m.start()) for m in places]
+        if len(hits) != 1:
+            return None
+        found = hits[0]
+    start, end = spans[found]
+    for c in copies:
+        m = re.compile(r"(?<!\S)" + r"\s+".join(map(re.escape, c.split()[:8])), re.I).search(text, start)
+        if m and m.start() < end and text[start:m.start()].strip():      # words come before the copy in its line
+            return found, m.start()
+    return found, start
+
+
 def split(text, pieces, cap=4000):
     """The pieces, with each one over `cap` words cut into even parts by `cut`. A part keeps its piece's kind
     and date, and its label is the piece's with "(part k of n)"."""
