@@ -283,3 +283,47 @@ Return JSON {{"summary": "...", "facts": [{{"turn", "subject", "predicate", "obj
         else:
             kept.append({**f, "object_is_entity": f["object"] in subjects})
     return kept, rejected, " ".join(summaries) or None
+
+
+SALIENCE_SHAPE = {"type": "object", "required": ["entities"], "properties": {"entities": {"type": "array"}}}
+
+
+def salience(facts, summary, model, calls, route):
+    """{name: {"kind", "major"}} for every subject of a chat's facts. One call gives each a kind and marks it
+    major or minor, with the chat's summary and every fact about it in view. The user is a major person, an
+    entity the reply leaves out is minor with no kind, and the kind `thing` is no kind. A chat whose facts
+    are all the user's gets no call."""
+    about = {}
+    for f in facts:
+        about.setdefault(f["subject"], []).append(f)
+    listing = []
+    for name, its in about.items():
+        if name != "user":
+            listing.append(name)
+            listing += [f"  - {fact_text(f)} (\"{' '.join(f['quote'].split())}\")" for f in its]
+    marks = {}
+    if listing:
+        newline = "\n"
+        reply = ask(f"""Below is one conversation between a user and an assistant, as its summary and the facts read from it, grouped under the entity each fact is about. The record is the user's memory.
+
+For each entity, give its kind and its salience:
+- kind: one lowercase word for the kind of thing it is; never thing
+- salience: "major" for something worth finding again in a later conversation: a named person, place, organisation, store, product, work, event or project, or a specific thing the user owns, plans, attends or returns to; "minor" for the scaffolding of this one conversation: a category, a section of the assistant's answer, one option among several, a step in a list, an abstract topic. When in doubt, minor.
+
+Return JSON {{"entities": [{{"name", "kind", "salience"}}]}}, one for each entity below, its name exactly as written.
+
+SUMMARY: {summary or "(none)"}
+
+ENTITIES:
+{newline.join(listing)}""",
+                    SALIENCE_SHAPE, "salience", model, "low", calls, route)
+        for item in reply["entities"]:
+            if isinstance(item, dict) and isinstance(item.get("name"), str):
+                marks.setdefault(norm(item["name"]), item)
+    out = {}
+    for name in about:
+        item = marks.get(norm(name), {})
+        kind = str(item.get("kind") or "").strip().casefold()
+        out[name] = {"kind": "person", "major": True} if name == "user" else {
+            "kind": None if kind in ("", "thing") else kind, "major": str(item.get("salience") or "").strip().casefold() == "major"}
+    return out
