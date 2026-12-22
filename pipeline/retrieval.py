@@ -293,3 +293,24 @@ def render(store, head, facts, shown, previous):
         else:
             lines.append(f"{pad}source: see [P{held}] above")
     return "\n".join(lines), shown, top
+
+
+@functools.cache
+def tokenizer():
+    import tiktoken
+    return tiktoken.get_encoding("o200k_base")
+
+
+def pack(store, bundles, budget, items=None):
+    """(the bundles as text, their size in tokens): the bundles in their order, each whole, leaving out one that
+    would go over `budget` tokens, and at most `items` of them."""
+    packet, used, shown, previous = [], 0, {}, None
+    for head, facts in bundles:
+        if len(packet) == items:
+            break
+        text, after, top = render(store, head, facts, shown, previous)
+        size = len(tokenizer().encode(text, disallowed_special=()))
+        if used + size <= budget:
+            packet.append(text)
+            used, shown, previous = used + size, after, top
+    return packet, used
