@@ -465,6 +465,54 @@ Reply with a JSON object: {{"body": <the number of the body it belongs to, the o
     return reply["body"] - 1 if reply["body"] else None, reply["reason"]
 
 
+def shelve(db, docs, entities, graph, model, calls, route=codex, most=5):
+    """The bodies of work, each a list of works. The works go one at a time, oldest first, each to a body or to begin its
+    own. It is offered the `most` bodies that hold the works closest to it, by two rankings joined as retrieval joins its
+    lists: how related they are, and how alike their abstracts. Then each body is offered the `most` related to it most
+    closely, and joins the one it belongs with."""
+    weights = weigh(docs, entities, graph)
+    works = sorted(weights, key=lambda work: (year(docs[work]["occurred_at"]), docs[work]["occurred_at"] or "", work))
+    row = {work: i for i, work in enumerate(works)}
+    abstracts = dict(db.execute("select doc_id, text from abstract where node_id = substr(doc_id, 1, 8) || ':doc'"))
+    vectors = embed([abstracts.get(work) or called(docs[work]) for work in works])
+    alike = vectors @ vectors.T
+    size = [math.sqrt(sum(weight ** 2 for weight in weights[work].values())) or 1 for work in works]
+    related = numpy.array([[sum(weight * weights[b].get(parent, 0) for parent, weight in weights[a].items()) for b in works]
+                           for a in works]) / numpy.outer(size, size)
+    bodies, body_of = [], {}
+
+    def asked(its, offered):
+        place, reason = belongs(its, offered, weights, docs, entities, abstracts, model, calls, route)
+        body = None if place is None else offered[place]
+        graph["ledger"].append({"works": list(its), "offered": [other[0] for other in offered], "body": body and body[0],
+                                "reason": reason})
+        return body
+
+    for i, work in enumerate(works):
+        value, offered = collections.Counter(), []
+        for ranked in (sorted((j for j in range(i) if related[i, j] > 0), key=lambda j: -related[i, j]),
+                       sorted(range(i), key=lambda j: -alike[i, j])):
+            for rank, j in enumerate(ranked, 1):
+                value[j] += 1 / (60 + rank)
+        for j, _ in value.most_common():
+            if body_of[works[j]] not in offered:
+                offered.append(body_of[works[j]])
+        body = asked([work], offered[:most]) if offered else None
+        if body is None:
+            body = []
+            bodies.append(body)
+        body.append(work)
+        body_of[work] = body
+    for body in list(bodies):
+        near = {other[0]: max(related[row[a], row[b]] for a in body for b in other) for other in bodies if other != body}
+        others = sorted((other for other in bodies if near.get(other[0])), key=lambda other: -near[other[0]])[:most]
+        home = asked(body, others) if others else None
+        if home:
+            home += body
+            bodies.remove(body)
+    return bodies
+
+
 def merge(extracted, ingested, out, model, light, calls, route=codex):
     """The whole stage: every document's records to one store in the folder `out`, as `threadatlas.sqlite` and
     `threadatlas.npy`, with the judge's verdicts in `verdicts.jsonl`. The model `model` judges, and `light` judges what
