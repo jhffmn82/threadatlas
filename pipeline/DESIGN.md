@@ -50,7 +50,8 @@ Extractor, in `extractor.py`:
 2. `number`: number the lines the model will point at, or the sentences of a text with almost no line breaks.
 3. `locate`: the line a pointer names, checked by its copied words, and the place where they begin.
 4. `outline`: one call for the whole document. The model names the source class, title, author, date, regions
-   and pieces, each by a numbered line and its copied words, and code checks every pointer.
+   and pieces, each by a numbered line and its copied words, and code checks every pointer. A document too long for
+   one call is flagged and left whole.
 5. `split`: code cuts a piece over 4,000 words into near-even parts at natural breaks.
 6. `merge`: the model joins a piece under 100 words to the piece before or after it.
 7. `group`: the model groups consecutive pieces into units under 4,000 words, each of one kind.
