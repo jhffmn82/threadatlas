@@ -678,8 +678,8 @@ def verify(read, entities, claimed, chat, batch, model, calls, route):
     flagged the facts it saw (`claimed`); every other landed fact goes through the support check, `batch`
     to a call. Each flagged fact then gets a second look: it stands, or it is reworded to what its
     passage does state, or it is dropped. A rewording with no object, or whose object repeats the subject
-    or the predicate, is refused and the fact dropped. A fact that stood or was reworded goes through the
-    support check once more and is dropped if it fails. `reworded` is {fact id: its new predicate, object
+    or the predicate, is refused and the fact dropped. A reworded fact goes through the support check once
+    more and is dropped if it fails. `reworded` is {fact id: its new predicate, object
     and qualifiers}, `dropped` is {fact id: the pass that dropped it}; a flagged fact in neither stands."""
     newline = "\n"
     its = landed(read, entities, chat)
@@ -740,9 +740,9 @@ STATEMENTS:
                     reworded[f["fact_id"]] = {"predicate": predicate, "object": obj, "qualifiers": qualifiers}
             elif verdict in ("drop", "no answer"):
                 dropped[f["fact_id"]] = "second look" if verdict == "drop" else "no answer"
-    for fid in unstated([{**by_id[fid], **reworded.get(fid, {})} for fid in flagged if fid not in dropped], "verify"):
+    for fid in unstated([{**by_id[fid], **new} for fid, new in reworded.items()], "verify"):
         dropped[fid] = "recheck"
-        reworded.pop(fid, None)
+        del reworded[fid]
     return flagged, reworded, dropped
 
 
