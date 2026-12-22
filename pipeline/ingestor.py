@@ -666,3 +666,86 @@ CELLS:
 
     judged = [e for e in entities if e["major"] and len(read) > 1 and len(its[e["index"]]) >= min_facts]
     return {e["index"]: result for e, result in zip(judged, run_all(one, judged))}
+
+
+SUPPORT_SHAPE = {"type": "object", "required": ["unsupported"], "properties": {"unsupported": {"type": "array"}}}
+CORRECT_SHAPE = {"type": "object", "required": ["corrections"], "properties": {"corrections": {"type": "array", "items": {
+    "type": "object", "required": ["number", "verdict"], "properties": {
+        "number": {"type": ["integer", "string"]}, "verdict": {"type": "string"}, "predicate": {"type": ["string", "null"]},
+        "object": {"type": ["string", "null"]}, "qualifiers": {"type": ["string", "null"]}}}}}}
+QUOTE_RULE = ("a passage states a fact when it carries the claim itself, in whatever words the document uses:"
+              " it need not repeat the fact's wording, the subject may be a pronoun or a shorter form, and a table row,"
+              " a heading or a caption states what it lists")
+
+
+def verify(read, entities, claimed, chat, batch, model, calls, route):
+    """(flagged, reworded, dropped): what became of the facts their own passages do not state. A claims call has
+    flagged the facts it saw (`claimed`); every other landed fact goes through the support check, `batch`
+    to a call. Each flagged fact then gets a second look: it stands, or it is reworded to what its
+    passage does state, or it is dropped. A rewording with no object, or whose object repeats the subject
+    or the predicate, is refused and the fact dropped. A fact that stood or was reworded goes through the
+    support check once more and is dropped if it fails. `reworded` is {fact id: its new predicate, object
+    and qualifiers}, `dropped` is {fact id: the pass that dropped it}; a flagged fact in neither stands."""
+    newline = "\n"
+    its = landed(read, entities, chat)
+    by_id = {f["fact_id"]: f for landed_here in its.values() for f, _, _ in landed_here}
+    known = {unit["unit_id"]: {loose_name(e["name"]): e["name"] for e in listed} for unit, listed, _ in read}
+
+    def listing(facts):
+        return newline.join(f"{n}. {f['subject']} {fact_text(f)}  (\"{' '.join(f['quote'].split())}\")" for n, f in enumerate(facts, 1))
+
+    def unstated(facts, stage):
+        """The ids of the facts the support check says their own passages do not state."""
+        out = []
+        for at in range(0, len(facts), batch):
+            part = facts[at:at + batch]
+            reply = ask(f"""Below are statements one document makes, numbered, each with the passage it rests on.
+
+Return JSON {{"unsupported": [numbers]}}: the numbers of the facts whose own passage does not state them (a loose citation that says something else, or only part of it).
+
+{QUOTE_RULE}. A bare value is the usual near miss: a number quoted without the heading or label that names what it measures carries the figure but not the claim, and does not state it. Only call a fact unsupported when its passage genuinely does not carry the claim. Return an empty list when every passage states its fact.
+
+FACTS:
+{listing(part)}""",
+                        SUPPORT_SHAPE, stage, model, "low", calls, route)
+            out += [part[n - 1]["fact_id"] for n in numbered(reply["unsupported"], len(part))]
+        return out
+
+    flagged = {fid for result in claimed.values() for fid in result["unsupported"]}
+    flagged.update(unstated([f for key, landed_here in its.items() if key not in claimed for f, _, _ in landed_here], "support"))
+    flagged, reworded, dropped = sorted(flagged), {}, {}
+    for at in range(0, len(flagged), batch):
+        part = [by_id[fid] for fid in flagged[at:at + batch]]
+        reply = ask(f"""Below are statements one document makes, numbered, each with the passage it rests on. An earlier and cheaper check suspected the passage does not state the statement. That check is often wrong, and this is the second look: decide each one on the passage in front of you.
+
+{QUOTE_RULE}.
+
+Answer for EVERY statement, with a "verdict":
+- "stands": the passage does state the statement as written. This is the right answer whenever the claim is there, even if the passage says it in other words or says more besides.
+- "corrected": the passage states something about the same subject, but not this. Give the "predicate" (lowercase_snake_case, present tense) and "object" it does state, with "qualifiers" or null. Keep the subject. The object is another entity's name exactly as the passage writes it, or a short value in the passage's own words, never in snake_case; the qualifiers are one short phrase or null, never a remark about the passage.
+- "drop": the passage says nothing durable about that subject at all.
+
+Return JSON {{"corrections": [{{"number", "verdict", "predicate", "object", "qualifiers"}}]}}, where "number" is the number of the statement you are answering, as it is printed below.
+
+STATEMENTS:
+{listing(part)}""",
+                    CORRECT_SHAPE, "correct", model, "medium", calls, route)
+        answers = {n: item for item in reply["corrections"] for n in numbered([item["number"]], len(part))}
+        for n, f in enumerate(part, 1):
+            item = answers.get(n, {"verdict": "no answer"})
+            verdict = item["verdict"].strip().lower()
+            if verdict == "corrected":
+                predicate = snake(item.get("predicate") or "") or f["predicate"]
+                obj = (item.get("object") or "").strip()
+                obj = known[f["unit_id"]].get(loose_name(obj), obj)
+                qualifiers = (item.get("qualifiers") or "").strip() or None
+                if not obj or norm(obj).replace("_", " ") in (norm(f["subject"]).replace("_", " "), predicate.replace("_", " ")):
+                    dropped[f["fact_id"]] = "rewording refused"
+                elif (predicate, norm(obj), qualifiers) != (f["predicate"], norm(f["object"]), f["qualifiers"]):
+                    reworded[f["fact_id"]] = {"predicate": predicate, "object": obj, "qualifiers": qualifiers}
+            elif verdict in ("drop", "no answer"):
+                dropped[f["fact_id"]] = "second look" if verdict == "drop" else "no answer"
+    for fid in unstated([{**by_id[fid], **reworded.get(fid, {})} for fid in flagged if fid not in dropped], "verify"):
+        dropped[fid] = "recheck"
+        reworded.pop(fid, None)
+    return flagged, reworded, dropped
