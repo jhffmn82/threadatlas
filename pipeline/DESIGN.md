@@ -98,6 +98,8 @@ Where it differs from V1:
 - `reconcile` matches a name to a name or a surface form, never two surface forms, and what an entity is said to
   be never offers a pair.
 - The judge says same or different; V1 also let it say unsure and asked again.
+- The judge also sees about 40 words of the text around each entity, and each pair's two dossiers stand together;
+  V1 showed no text and listed the pairs by number.
 - A node keeps every name its entity had; V1 kept twelve.
 - An abstract is at most 400 words; V1 also held it to half the length of its records.
 - There are no attributes, contradictions or candidate records.
