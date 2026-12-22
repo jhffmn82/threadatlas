@@ -253,6 +253,40 @@ def merge(text, pieces, model, effort, calls, short=100):
     return out
 
 
+GROUP = """Below is the outline of one document: its pieces in order, each with its kind, its length in words, and its heading. Group consecutive pieces into units. A unit is one piece together with the pieces that belong under it: a section with its subsections, a chapter with its scenes. Never join two peers (two chapters, two top-level sections) merely because they fit, and never join pieces of different kinds. Pieces marked (part) are the parts of one piece already split for length: they stay separate and never rejoin. A unit must stay under %d words; a single piece over that stands alone. Every piece belongs to exactly one unit, in order, with no gaps. Answer with JSON only: {"units": [{"first": n, "last": n}, ...]}, where first and last are piece numbers from the list.
+
+%s
+"""
+GROUP_SHAPE = {"required": ["units"], "properties": {"units": {"type": "array", "items": {
+    "required": ["first", "last"], "properties": {"first": {"type": "integer"}, "last": {"type": "integer"}}}}}}
+
+
+def group(text, pieces, model, effort, calls, cap=4000):
+    """The pieces joined into units where the model says one belongs under another. Pieces of two kinds never join, and
+    a group over `cap` words is left as its pieces. A unit of several pieces is labelled "first .. last"."""
+    if len(pieces) == 1:
+        return pieces
+    size = [len(body.split()) for body in bodies(text, pieces)]
+    shown = "\n".join(f"[{i}] {p['kind']} | {size[i]} words | {p['label']}" for i, p in enumerate(pieces))
+    said = ask(GROUP % (cap, shown), GROUP_SHAPE, "group", model, effort, calls)
+    firsts = {u["first"] for u in said["units"]}
+
+    runs = []
+    for i, p in enumerate(pieces):
+        if i == 0 or i in firsts or p["kind"] != pieces[i - 1]["kind"]:
+            runs.append([])
+        runs[-1].append(i)
+
+    out = []
+    for run in runs:
+        first, last = pieces[run[0]], pieces[run[-1]]
+        if len(run) == 1 or sum(size[i] for i in run) > cap:
+            out += [pieces[i] for i in run]
+        else:
+            out.append({**first, "label": f"{first['label']} .. {last['label']}"})
+    return out
+
+
 def units(doc_id, text, starts):
     """The unit records of a document from where each unit starts. A unit runs to the next start, the
     first from the top of the text and the last to its end. Its id is a hash of the document's id, the
