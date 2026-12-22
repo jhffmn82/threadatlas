@@ -234,3 +234,62 @@ def bundle(store, pool):
         facts.sort(key=lambda pair: pair[1]["quote_start"] or 0)
         bundles.append((-max(pool[record] for record in records), head, [fact for _, fact in facts]))
     return [(head, facts) for _, head, facts in sorted(bundles, key=lambda b: b[:2])]
+
+
+def unseen(store, passage, shown):
+    """(its words, a number): what is left of a passage without the parts already shown, and the number of the last
+    shown passage that holds a part of it. `shown` is each passage shown so far with its number."""
+    doc_id, start, end = passage
+    held = None
+    for (other, first, last), number in shown.items():
+        if other == doc_id and first < end and start < last:
+            held = number
+            if first <= start:
+                start = last
+            if end <= last:
+                end = first
+            if end <= start:
+                return "", held
+    start, end = whole_words(store["texts"][doc_id], start, end)
+    return store["texts"][doc_id][start:end].strip(), held
+
+
+def render(store, head, facts, shown, previous):
+    """(text, shown, top): a bundle as the reader sees it, with the passages shown after it and its first line's date,
+    document and unit. That line leaves out what the bundle before it, whose own were `previous`, already gave. Then
+    come a cell's or an abstract's text, the facts' lines, and the passages they were read from, those that overlap
+    joined into one. A passage is numbered, and one shown before is pointed to by its number."""
+    kind, doc_id, record_id = head
+    one = lambda sql, *values: store["db"].execute(sql, values).fetchone()
+    title, uri, date = one("select title, source_uri, occurred_at from document where doc_id = ?", doc_id)
+    if title is None or title == Path(uri).stem:
+        title = doc_id[:8]
+    node_id, _, unit_id = record_id.partition("@")
+    dated, spans = None, [fact["passage"] for fact in facts if fact["passage"]]
+    if kind == "fact":
+        [(dated, unit_id)] = [(fact["occurred_at"], fact["unit_id"]) for fact in facts if fact["fact_id"] == record_id]
+    if kind == "chunk":
+        unit_id, *span = one("select unit_id, start, end from chunk where (doc_id, chunk_id) = (?, ?)", *head[1:])
+        spans = [(doc_id, *span)]
+    label, unit_date = one("select label, occurred_at from unit where unit_id = ?", unit_id) or (None, None)
+    top = (dated or unit_date or date or "undated", title, "abstract" if kind == "abstract" else label or "record")
+    line = [part for part, before in zip(top, previous or (None,) * 3) if part != before]
+    if kind in ("cell", "abstract"):
+        [name] = one("select name from node where (doc_id, node_id) = (?, ?)", doc_id, node_id)
+        line.append(f"{name}: {text_of(store, head)}")
+    lines = [" | ".join(line)] + [f"  - {fact['line']}" for fact in facts]
+    joined = []
+    for _, start, end in spans:
+        if joined and start <= joined[-1][1]:
+            joined[-1][1] = max(joined[-1][1], end)
+        else:
+            joined.append([start, end])
+    shown, pad = dict(shown), "  " if kind == "chunk" else "    "
+    for start, end in joined:
+        words, held = unseen(store, (doc_id, start, end), shown)
+        if words:
+            shown[doc_id, start, end] = len(shown) + 1
+            lines.append(f'{pad}source [P{len(shown)}]: "{words}"')
+        else:
+            lines.append(f"{pad}source: see [P{held}] above")
+    return "\n".join(lines), shown, top
