@@ -365,3 +365,160 @@ def chat_entities(units, facts, marks):
                                "verdict": "same", "how": "same_name", "evidence": f"both named {e['name']!r} by one reading"})
             group.append({**e, "ui": unit["position"], "unit_id": unit["unit_id"]})
     return read, [{**e, "kind": e["kinds"][0], "abstract": None} for e in joined(groups.values())], ledger
+
+
+JUDGE_SHAPE = {"type": "object", "required": ["verdicts"], "properties": {"verdicts": {"type": "array", "items": {
+    "type": "object", "required": ["pair", "verdict"], "properties": {
+        "pair": {"type": ["integer", "string"]}, "verdict": {"type": "string", "enum": ["same", "different"]},
+        "reason": {"type": "string"}}}}}}
+ROUTES = ["shared_name", "shared_word"]
+
+
+def alike(a, b):
+    """The name of one unit entity is the other's name or one of its surface forms."""
+    return a["name"].casefold() in b["surfaces"] or b["name"].casefold() in a["surfaces"]
+
+
+def anchored(x, y):
+    """x is an unnamed thing anchored to y by its parenthetical, as "car (Sam's car)" is to "Sam": the
+    two are not offered as one thing."""
+    name = x["name"]
+    if not y["named"] or not name.endswith(")") or "(" not in name:
+        return False
+    head, inner = name[:-1].rsplit("(", 1)
+    return norm(y["name"]) in inner.casefold() and not name_words(head) & name_words(y["name"]) and not alike(x, y)
+
+
+def dossier(members):
+    """What a group of unit entities is, for the judge."""
+    return "\n".join([
+        f"names: {', '.join(sorted({l['name'] for l in members}))}",
+        f"forms: {', '.join(sorted({s for l in members for s in l['surfaces']})[:12])}",
+        f"kinds: {', '.join(sorted({l['kind'] for l in members}))}",
+        f"is: {', '.join(sorted({x for l in members for x in l['is_a']})[:6]) or '(nothing stated)'}",
+        f"facts: {'; '.join(sorted({x for l in members for x in l['facts']})[:10]) or '(none)'}",
+        f"relations: {'; '.join(sorted({x for l in members for x in l['relations']})[:10]) or '(none)'}",
+        f"with: {', '.join(sorted({n for l in members for n in l['with']})[:10]) or '(nothing)'}",
+        f"units: {', '.join(str(u) for u in sorted({l['ui'] for l in members}))}"])
+
+
+def reconcile(read, similar_enough, max_tries, pairs_per_call, model, calls, route):
+    """(entities, ledger, candidates): a document's entities, joined from its units' entities. `read` is
+    each unit with the entities and the facts read from it. Named entities with one name and one kind
+    are joined with no judge. After that a pair is offered to the judge when one side is major and the
+    name of one is the other's name or surface form, or the two names share a word and their embeddings
+    are `similar_enough`. What an entity is said to be never offers a pair. Pairs go strongest first,
+    each group in one pair a round, `pairs_per_call` to a call, and a unit entity in at most `max_tries`
+    of them. `same` joins two groups; any other answer keeps them apart for good. Two groups that hold
+    entities of one unit are never joined. The ledger has a row for each decision, the candidates a row
+    for each pair offered."""
+    locals_ = []
+    for unit, listed, stated in read:
+        for e in listed:
+            its = [f for f in stated if f["subject"] == e["name"]]
+            locals_.append({"id": len(locals_), "ui": unit["position"], "unit_id": unit["unit_id"], "name": e["name"],
+                            "kind": e["kind"], "named": e["named"], "major": e["major"],
+                            "forms": list(dict.fromkeys(e["forms"] + [e["name"]])),
+                            "surfaces": {s.casefold() for s in e["forms"] + [e["name"]]},
+                            "is_a": [f["object"] for f in its if f["predicate"] == "is_a"],
+                            "facts": [fact_text(f) for f in its],
+                            "relations": [f"{f['predicate']} {f['object']}" for f in its if f["object_is_entity"]],
+                            "with": {x["name"] for x in listed} - {e["name"]}})
+    vectors = embed([f"{l['name']} ({l['kind']}): " + "; ".join(l["facts"][:10]) for l in locals_])
+    sims = vectors @ vectors.T
+    parent = list(range(len(locals_)))
+    ledger, candidates, ruled_apart = [], [], set()
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def groups():
+        out = {}
+        for l in locals_:
+            out.setdefault(root(l["id"]), []).append(l)
+        return out
+
+    def row(a, b, verdict, how, evidence):
+        ledger.append({"a": locals_[a]["name"], "a_unit": locals_[a]["ui"], "b": locals_[b]["name"], "b_unit": locals_[b]["ui"],
+                       "verdict": verdict, "how": how, "evidence": evidence})
+
+    first_named = {}
+    for l in locals_:
+        if l["named"]:
+            first = first_named.setdefault((norm(l["name"]), l["kind"]), l)
+            if first is l:
+                continue
+            if first["is_a"] and l["is_a"] and not set(first["is_a"]) & set(l["is_a"]):
+                row(first["id"], l["id"], "unsure", "same_name_conflicting_is_a",
+                    f"both named {l['name']!r} but {first['is_a'][:2]} against {l['is_a'][:2]}: the judge decides")
+            else:
+                parent[root(l["id"])] = root(first["id"])
+                row(first["id"], l["id"], "same", "same_name", f"both named {l['name']!r}, both {l['kind']}")
+
+    tried, rounds = [0] * len(locals_), 0
+    while True:
+        rounds += 1
+        members, scored = groups(), []
+        for a in locals_:
+            if tried[a["id"]] >= max_tries:
+                continue
+            for b in locals_[:a["id"]]:
+                ra, rb = root(a["id"]), root(b["id"])
+                if tried[b["id"]] >= max_tries or ra == rb or not (a["major"] or b["major"]):
+                    continue
+                if alike(a, b):
+                    reason, cosine = "shared_name", 1.0
+                elif name_words(a["name"]) & name_words(b["name"]):
+                    reason, cosine = "shared_word", float(sims[a["id"], b["id"]])
+                else:
+                    continue
+                if cosine < similar_enough or anchored(a, b) or anchored(b, a):
+                    continue
+                # never offered: two groups that hold entities of one unit, or a pair the judge kept apart
+                if {x["ui"] for x in members[ra]} & {y["ui"] for y in members[rb]} or any(
+                        frozenset((x["id"], y["id"])) in ruled_apart for x in members[ra] for y in members[rb]):
+                    continue
+                scored.append((ROUTES.index(reason), cosine, b["id"], a["id"], reason))
+        taken, queue = set(), []
+        for _, cosine, i, j, reason in sorted(scored, key=lambda s: (s[0], -s[1])):
+            ra, rb = root(i), root(j)
+            if ra not in taken and rb not in taken:
+                taken.update((ra, rb))
+                queue.append((ra, rb))
+                tried[i] += 1
+                tried[j] += 1
+                candidates.append({"a": locals_[i]["name"], "a_unit": locals_[i]["ui"], "b": locals_[j]["name"], "b_unit": locals_[j]["ui"],
+                                   "round": rounds, "reason": reason, "cosine": round(cosine, 3)})
+        if not queue:
+            break
+        for k in range(0, len(queue), pairs_per_call):
+            batch = queue[k:k + pairs_per_call]
+            number = {r: n for n, r in enumerate(sorted({r for pair in batch for r in pair}), 1)}
+            newline = "\n"
+            reply = ask(f"""Below are numbered dossiers of entities read from different units of one document, then PAIRS of them. For each pair, decide whether the two are the same individual thing. Weigh what each is called, what it is said to be, its facts and, above all, who and what it relates to. Kinds are per-unit guesses and often differ for the same thing.
+
+Return JSON {{"verdicts": [{{"pair": n, "verdict": "same" | "different", "reason": "one sentence"}}]}}
+
+DOSSIERS
+{(newline * 2).join(f"[{n}]{newline}{dossier(members[r])}" for r, n in number.items())}
+
+PAIRS
+{newline.join(f"PAIR {n}: [{number[a]}] and [{number[b]}]" for n, (a, b) in enumerate(batch, 1))}""",
+                        JUDGE_SHAPE, "judge", model, "medium", calls, route)
+            verdicts = {}
+            for v in reply["verdicts"]:
+                n = int(v["pair"]) if str(v["pair"]).strip().isdigit() else 0
+                if 1 <= n <= len(batch):
+                    verdicts[n - 1] = (v["verdict"], v.get("reason", ""))
+            for n, (a, b) in enumerate(batch):
+                verdict, reason = verdicts.get(n, ("unsure", "no verdict returned"))
+                if verdict == "same":
+                    parent[b] = a
+                else:
+                    ruled_apart.add(frozenset((a, b)))
+                row(a, b, verdict, "judged", reason)
+
+    return joined(groups().values()), ledger, candidates
