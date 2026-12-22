@@ -522,3 +522,67 @@ PAIRS
                 row(a, b, verdict, "judged", reason)
 
     return joined(groups().values()), ledger, candidates
+
+
+ABSTRACT_SHAPE = {"type": "object", "required": ["summary"], "properties": {"summary": {"type": "string"}}}
+ENTITY_ABSTRACT_SHAPE = {"type": "object", "required": ["summary", "kind"], "properties": {
+    "summary": {"type": "string"}, "kind": {"type": "string"}}}
+
+
+def abstracts(read, told, entities, cap, model, calls, route):
+    """(abstract, entities): the document's abstract, and its entities, each with one kind, its cells and
+    its abstract. `read` is each unit with its entities and facts, `told` each unit with its summary and
+    cells. The document's abstract is one call over the units' summaries, or the summary itself when
+    there is one. An entity's records are its distinct facts and its cells; a major with none becomes
+    minor. A major with more than two records gets its abstract and its kind from one call; with two or
+    fewer, the records are its abstract. In a document of one unit a major's cells are its abstract,
+    with no call. With no call, an entity's kind is its units' most common one."""
+    newline = "\n"
+    summaries = [f"[{unit['label']}] {summary}" for unit, summary, _ in told if summary]
+    if len(summaries) > 1:
+        reply = ask(f"""Below are the records of one document, in reading order. Write one summary of the whole in at most {cap} words: what it is, who and what matter most, and how it unfolds from beginning to end. Ground every statement only in these records; use no outside knowledge and no name that does not appear below.
+
+Return JSON {{"summary": "..."}}
+
+RECORDS:
+{newline.join(summaries)}""",
+                    ABSTRACT_SHAPE, "fold", model, "low", calls, route)
+        abstract = " ".join(reply["summary"].split()) or None
+    else:
+        abstract = next((summary for _, summary, _ in told if summary), None)
+
+    index_of = {tuple(member): e["index"] for e in entities for member in e["members"]}
+    facts_of, cells_of = {}, {}
+    for unit, _, stated in read:
+        for f in stated:
+            facts_of.setdefault(index_of[(unit["position"], f["subject"])], []).append(fact_text(f))
+    for unit, _, cells in told:
+        for c in cells:
+            cells_of.setdefault(index_of[(unit["position"], c["entity"])], []).append((unit["label"], c["text"]))
+
+    def one(e):
+        """(abstract, kind) of a major entity; the kind None when no call is made."""
+        facts, cells = list(dict.fromkeys(facts_of.get(e["index"], []))), cells_of.get(e["index"], [])
+        if len(read) == 1:
+            return " ".join(text for _, text in cells) or (" ".join(facts) if len(facts) <= 2 else None), None
+        if len(facts) + len(cells) <= 2:
+            return " ".join(facts + [text for _, text in cells]), None
+        reply = ask(f"""Below are the records of one entity, {e['name']}, in reading order. Reading the units one at a time, we called it {', '.join(e['kinds'])}.
+
+Write one summary of the whole in at most {cap} words: what it is, what matters most about it, and how it unfolds from beginning to end. Ground every statement only in these records; use no outside knowledge and no name that does not appear below.
+
+Then give its kind, as one lowercase word.
+
+Return JSON {{"summary": "...", "kind": "..."}}
+
+RECORDS:
+{newline.join(facts + [f"[{label}] {text}" for label, text in cells])}""",
+                    ENTITY_ABSTRACT_SHAPE, "entity_abstract", model, "low", calls, route)
+        return " ".join(reply["summary"].split()) or None, reply["kind"].strip().lower() or None
+
+    out = [{**e, "major": e["major"] and (e["index"] in facts_of or e["index"] in cells_of), "kind": e["kinds"][0], "abstract": None,
+            "cells": [f"[{label}] {text}" for label, text in cells_of.get(e["index"], [])]} for e in entities]
+    majors = [e for e in out if e["major"]]
+    for e, (text, kind) in zip(majors, run_all(one, majors)):
+        e["abstract"], e["kind"] = text, kind or e["kind"]
+    return abstract, out
