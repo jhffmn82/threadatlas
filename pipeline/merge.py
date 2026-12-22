@@ -256,3 +256,28 @@ def place(docs, entities, apart, model, chat_model, calls, route=codex):
             for name in names_of(entities[key]):
                 graph["named"].setdefault(name, []).append(row)
     return graph
+
+
+def join(docs, entities, apart, graph, model, chat_model, calls, route=codex, most=5):
+    """Unite the parents that share a name and are one thing, under the one founded first. A parent is judged against up to
+    `most` others, the closer first and a call for each, leaving out those its founder was judged against when it was
+    placed. Two parents holding entities that are `apart` are never united."""
+    parent, members, row = graph["parent"], graph["members"], graph["row"]
+    settled = {frozenset((r["entity"], other)) for r in graph["ledger"] if not r["parent"] for other in r["offered"]}
+    settled |= {frozenset(parent[key] for key in pair) for pair in apart}
+    pairs = set()
+    for a in members:
+        names = {name for key in members[a] for name in names_of(entities[key])}
+        others = {parent[graph["keys"][at]] for name in names for at in graph["named"][name]} - {a}
+        near = [(float(graph["vectors"][row[a]] @ graph["vectors"][row[b]]), b) for b in others if frozenset((a, b)) not in settled]
+        pairs |= {(closeness, *sorted((a, b), key=row.get)) for closeness, b in sorted(near, reverse=True)[:most]}
+    pairs = sorted(pairs, reverse=True)
+    said = run_all(lambda pair: judge(pair[2], {pair[1]: pair[1]}, entities, docs, graph,
+                                      chat_model if docs[pair[1][0]]["chat"] or docs[pair[2][0]]["chat"] else model, calls, route), pairs)
+    for (_, a, b), (same, reason) in zip(pairs, said):
+        graph["ledger"].append({"entity": b, "offered": [a], "parent": same, "reason": reason})
+        first, second = sorted((parent[a], parent[b]), key=row.get)
+        if same and first != second and not any({parent[key] for key in pair} == {first, second} for pair in apart):
+            for key in members[second]:
+                parent[key] = first
+            members[first] += members.pop(second)
