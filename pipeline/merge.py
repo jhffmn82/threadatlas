@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy
 import tiktoken
 
-from shared import ask, codex, embed, read_records, run_all
+from shared import ask, codex, embed, read_records, run_all, sentences
 
 TABLES = """
 create table document (doc_id text primary key, title text, author text, occurred_at text, source_uri text);
@@ -26,6 +26,9 @@ create table parent (parent_id integer primary key, name text, kind text, aliase
 create table instance_of (doc_id text, node_id text, parent_id integer, primary key (doc_id, node_id));
 create table chunk (doc_id text, chunk_id text, unit_id text, start integer, end integer, primary key (doc_id, chunk_id));
 create table fact_in_chunk (doc_id text, fact_id text, chunk_id text);
+create table vec_header (model text, dimension integer);
+create table vec_row (row integer primary key, record text, doc_id text, record_id text);
+create virtual table search using fts5(record unindexed, doc_id unindexed, record_id unindexed, text);
 create index unit_doc on unit (doc_id);
 create index alias_node on alias (doc_id, node_id);
 create index fact_subject on fact (doc_id, subject);
@@ -370,4 +373,41 @@ def chunk(db, extracted, size=256, overlap=32):
                        (doc_id, str(number[doc_id]), unit["unit_id"], start + at[first], start + at[last]))
     db.execute("insert into fact_in_chunk select doc_id, fact_id, chunk_id from fact join chunk using (doc_id, unit_id) "
                "where start <= quote_start and quote_end <= end")
+    db.commit()
+
+
+def index(db, docs, extracted, path):
+    """What a search reads. By keyword: a row for each fact (its line and its quote), cell, abstract and chunk. By meaning:
+    a vector for each fact's line, each chunk, and each sentence of a cell, an abstract or the summary of a parent of two
+    entities or more, with the name it is about in front. The vectors go to a `.npy` file beside the store, and `vec_row`
+    says which record each is of."""
+    texts = {d["doc_id"]: d["text"] for d in read_records(extracted, "document")}
+    title = {doc_id: f", {doc['title']}" if doc["title"] else "" for doc_id, doc in docs.items()}
+    words, meanings = [], []
+    for doc_id, fact_id, subject, predicate, thing, qualifiers, when, direction, quote in db.execute(
+            "select fact.doc_id, fact_id, iif(direction = 'mentioned', subject_name, s.name), predicate, ifnull(o.name, object), "
+            "qualifiers, occurred_at, direction, quote from fact join node s on (s.doc_id, s.node_id) = (fact.doc_id, subject) "
+            "left join node o on object_is_node and (o.doc_id, o.node_id) = (fact.doc_id, object)"):
+        said = [subject, predicate.replace("_", " "), thing]
+        line = " ".join(said[::-1] if direction == "inverse" else said) + (f" ({qualifiers})" if qualifiers else "")
+        line += (f", {when}" if when else "") + title[doc_id]
+        words.append(("fact", doc_id, fact_id, f"{line}\n{quote or ''}"))
+        meanings.append(("fact", doc_id, fact_id, line))
+    for kind, doc_id, record_id, name, text in db.execute(
+            "select 'cell', doc_id, node_id || '@' || unit_id, name, text from cell join node using (doc_id, node_id) union all "
+            "select 'abstract', doc_id, node_id, name, text from abstract join node using (doc_id, node_id)"):
+        words.append((kind, doc_id, record_id, text))
+        meanings += [(kind, doc_id, record_id, f"{name}{title[doc_id]}: {text[a:b]}") for a, b in sentences(text)]
+    for doc_id, chunk_id, start, end in db.execute("select doc_id, chunk_id, start, end from chunk"):
+        words.append(("chunk", doc_id, chunk_id, texts[doc_id][start:end]))
+        meanings.append(words[-1])
+    for parent_id, name, summary in db.execute(
+            "select parent_id, name, summary from parent join instance_of using (parent_id) where name != 'user' "
+            "group by parent_id having count(*) > 1"):
+        text = re.sub(r"(?m)^\[.*?\] ", "", summary)
+        meanings += [("parent", None, str(parent_id), f"{name}: {text[a:b]}") for a, b in sentences(text)]
+    db.executemany("insert into search values (?, ?, ?, ?)", words)
+    db.executemany("insert into vec_row values (?, ?, ?, ?)", [(n, *row[:3]) for n, row in enumerate(meanings)])
+    db.execute("insert into vec_header values ('BAAI/bge-small-en-v1.5', 384)")
+    numpy.save(Path(path).with_suffix(".npy"), embed([row[3] for row in meanings]).astype(numpy.float16))
     db.commit()
