@@ -491,8 +491,8 @@ def reconcile(read, similar_enough, max_tries, pairs_per_call, model, calls, rou
                 tried[j] += 1
         if not queue:
             break
-        for k in range(0, len(queue), pairs_per_call):
-            batch = queue[k:k + pairs_per_call]
+        def verdicts(batch):
+            """The judge's answers on one call's pairs: {place in the batch: (verdict, reason)}."""
             pairs = "\n\n".join(f"PAIR {n}\n\nA\n{dossier(members[a])}\n\nB\n{dossier(members[b])}" for n, (a, b) in enumerate(batch, 1))
             reply = ask(f"""Below are PAIRS of entities read from different units of one document, each with a dossier. For each pair, decide whether the two are the same individual thing. Weigh what each is called, what it is said to be, its facts, the text around one mention of it and, above all, who and what it relates to. Kinds are per-unit guesses and often differ for the same thing.
 
@@ -500,13 +500,12 @@ Return JSON {{"verdicts": [{{"pair": n, "verdict": "same" | "different", "reason
 
 {pairs}""",
                         JUDGE_SHAPE, "judge", model, "medium", calls, route)
-            verdicts = {}
-            for v in reply["verdicts"]:
-                n = int(v["pair"]) if str(v["pair"]).strip().isdigit() else 0
-                if 1 <= n <= len(batch):
-                    verdicts[n - 1] = (v["verdict"], v.get("reason", ""))
+            return {n - 1: (v["verdict"], v.get("reason", "")) for v in reply["verdicts"] for n in numbered([v["pair"]], len(batch))}
+
+        batches = [queue[k:k + pairs_per_call] for k in range(0, len(queue), pairs_per_call)]
+        for batch, answers in zip(batches, run_all(verdicts, batches)):
             for n, (a, b) in enumerate(batch):
-                verdict, reason = verdicts.get(n, ("unsure", "no verdict returned"))
+                verdict, reason = answers.get(n, ("unsure", "no verdict returned"))
                 if verdict == "same":
                     parent[b] = a
                 else:
@@ -686,11 +685,12 @@ def verify(read, entities, claimed, chat, batch, model, calls, route):
     def listing(facts):
         return newline.join(f"{n}. {f['subject']} {fact_text(f)}  (\"{' '.join(f['quote'].split())}\")" for n, f in enumerate(facts, 1))
 
+    def parts(facts):
+        return [facts[at:at + batch] for at in range(0, len(facts), batch)]
+
     def unstated(facts, stage):
         """The ids of the facts the support check says their own passages do not state."""
-        out = []
-        for at in range(0, len(facts), batch):
-            part = facts[at:at + batch]
+        def one(part):
             reply = ask(f"""Below are statements one document makes, numbered, each with the passage it rests on.
 
 Return JSON {{"unsupported": [numbers]}}: the numbers of the facts whose own passage does not state them (a loose citation that says something else, or only part of it).
@@ -700,15 +700,13 @@ Return JSON {{"unsupported": [numbers]}}: the numbers of the facts whose own pas
 FACTS:
 {listing(part)}""",
                         SUPPORT_SHAPE, stage, model, "low", calls, route)
-            out += [part[n - 1]["fact_id"] for n in numbered(reply["unsupported"], len(part))]
-        return out
+            return [part[n - 1]["fact_id"] for n in numbered(reply["unsupported"], len(part))]
 
-    flagged = {fid for result in claimed.values() for fid in result["unsupported"]}
-    flagged.update(unstated([f for key, landed_here in its.items() if key not in claimed for f, _, _ in landed_here], "support"))
-    flagged, reworded, dropped = sorted(flagged), {}, {}
-    for at in range(0, len(flagged), batch):
-        part = [by_id[fid] for fid in flagged[at:at + batch]]
-        reply = ask(f"""Below are statements one document makes, numbered, each with the passage it rests on. An earlier and cheaper check suspected the passage does not state the statement. That check is often wrong, and this is the second look: decide each one on the passage in front of you.
+        return [fid for found in run_all(one, parts(facts)) for fid in found]
+
+    def second_look(part):
+        """The model's verdict on each flagged fact of a part, in one call."""
+        return ask(f"""Below are statements one document makes, numbered, each with the passage it rests on. An earlier and cheaper check suspected the passage does not state the statement. That check is often wrong, and this is the second look: decide each one on the passage in front of you.
 
 {QUOTE_RULE}.
 
@@ -721,8 +719,14 @@ Return JSON {{"corrections": [{{"number", "verdict", "predicate", "object", "qua
 
 STATEMENTS:
 {listing(part)}""",
-                    CORRECT_SHAPE, "correct", model, "medium", calls, route)
-        answers = {n: item for item in reply["corrections"] for n in numbered([item["number"]], len(part))}
+                   CORRECT_SHAPE, "correct", model, "medium", calls, route)["corrections"]
+
+    flagged = {fid for result in claimed.values() for fid in result["unsupported"]}
+    flagged.update(unstated([f for key, landed_here in its.items() if key not in claimed for f, _, _ in landed_here], "support"))
+    flagged, reworded, dropped = sorted(flagged), {}, {}
+    looked = parts([by_id[fid] for fid in flagged])
+    for part, corrections in zip(looked, run_all(second_look, looked)):
+        answers = {n: item for item in corrections for n in numbered([item["number"]], len(part))}
         for n, f in enumerate(part, 1):
             item = answers.get(n, {"verdict": "no answer"})
             verdict = item["verdict"].strip().lower()
