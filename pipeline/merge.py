@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy
 
-from shared import ask, codex, read_records
+from shared import ask, codex, embed, read_records, run_all
 
 TABLES = """
 create table document (doc_id text primary key, title text, author text, occurred_at text, source_uri text);
@@ -193,3 +193,66 @@ Reply with a JSON object: {{"same": <the number of the candidate that is the sam
                     "same": {"type": "integer", "enum": list(range(len(found) + 1))}, "reason": {"type": "string"}}},
                 "match", model, "medium", calls, route)
     return [None, *found][reply["same"]], reply["reason"]
+
+
+def year(date):
+    """The year a date opens with, which may be negative. A document with no date comes last."""
+    found = re.match(r"-?\d+", date or "")
+    return int(found[0]) if found else float("inf")
+
+
+def ruled_apart(ingested, entities):
+    """The pairs of entities of one document that the ingestor's judge called different."""
+    called = {}
+    for key, entity in entities.items():
+        for name in entity["names"]:
+            called.setdefault((key[0], name), []).append(key)
+    return {frozenset((a, b)) for row in read_records(ingested, "ledger") if row["verdict"] == "different"
+            for a in called.get((row["doc_id"], row["a"]), ()) for b in called.get((row["doc_id"], row["b"]), ()) if a != b}
+
+
+def place(docs, entities, apart, model, chat_model, calls, route=codex):
+    """The graph, with every entity under a parent. Documents go one at a time, oldest first: a document's entities are
+    judged side by side against the parents that stand, a chat's by `chat_model`, and only then join the graph. An
+    entity with no match founds a parent, which goes by its founder's id. Two entities that are `apart` never share a
+    parent: a shared name wins it, then the closer one, and the other is judged again on the candidates it has left."""
+    graph = {"vectors": numpy.zeros((len(entities), 384), numpy.float32), "keys": [], "row": {}, "parent": {}, "members": {},
+             "named": {}, "ledger": []}
+    groups = {}
+    for key in entities:
+        groups.setdefault(key[0], []).append(key)
+    for doc_id in sorted(groups, key=lambda d: (year(docs[d]["occurred_at"]), docs[d]["occurred_at"] or "")):
+        keys, target, given = groups[doc_id], {}, {}
+
+        def barred(key, parent):
+            return any(frozenset((key, other)) in apart for other in given.get(parent, ()))
+
+        vectors = dict(zip(keys, embed([about(entities[key], docs[doc_id]) for key in keys])))
+        waiting = {key: offer(entities[key], vectors[key], graph) for key in keys}
+        while waiting := {key: found for key, found in waiting.items() if found}:
+            said = run_all(lambda key: judge(key, waiting[key], entities, docs, graph,
+                                             chat_model if docs[doc_id]["chat"] else model, calls, route), waiting)
+            matched, again = [], []
+            for (key, found), (parent, reason) in zip(waiting.items(), said):
+                graph["ledger"].append({"entity": key, "offered": list(found), "parent": parent, "reason": reason})
+                if parent:
+                    other = found[parent]
+                    matched.append((bool(names_of(entities[key]) & names_of(entities[other])),
+                                    float(vectors[key] @ graph["vectors"][graph["row"][other]]), key, parent))
+            for _, _, key, parent in sorted(matched, reverse=True):
+                if barred(key, parent):
+                    again.append(key)
+                else:
+                    target[key] = parent
+                    given.setdefault(parent, []).append(key)
+            waiting = {key: {parent: other for parent, other in waiting[key].items() if not barred(key, parent)} for key in again}
+        for key in keys:
+            row, parent = len(graph["keys"]), target.get(key, key)
+            graph["vectors"][row] = vectors[key]
+            graph["keys"].append(key)
+            graph["row"][key] = row
+            graph["parent"][key] = parent
+            graph["members"].setdefault(parent, []).append(key)
+            for name in names_of(entities[key]):
+                graph["named"].setdefault(name, []).append(row)
+    return graph
