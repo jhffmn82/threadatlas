@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy
 
-from shared import read_records
+from shared import ask, codex, read_records
 
 TABLES = """
 create table document (doc_id text primary key, title text, author text, occurred_at text, source_uri text);
@@ -142,3 +142,54 @@ def offer(entity, vector, graph, floor=0.80, most=5):
         if len(found) == most:
             break
     return found
+
+
+def side(key, entities, docs, graph, others=5):
+    """An entity as the judge sees it: its text, then a line for each of `others` more of its parent's entities, those
+    with the most facts first."""
+    rest = sorted((k for k in graph["members"].get(graph["parent"].get(key), ()) if k != key),
+                  key=lambda k: (-len(entities[k]["facts"]), k))
+    lines = [about(entities[key], docs[key[0]])]
+    if rest:
+        lines.append("also united with it, in other documents (context only):")
+    for k in rest[:others]:
+        e, doc = entities[k], docs[k[0]]
+        title = doc["title"] or f"{'a conversation' if doc['chat'] else 'an untitled work'} of {(doc['occurred_at'] or 'unknown date')[:10]}"
+        lines.append(f"  - {e['name']} ({e['kind']}) in {title}: {(e['abstract'] or '; '.join(e['facts'][:4]))[:300]}")
+    if len(rest) > others:
+        lines.append(f"  - and {len(rest) - others} more")
+    return "\n".join(lines)
+
+
+def judge(key, found, entities, docs, graph, model, calls, route=codex):
+    """(parent, reason): the one of the parents `offer` found that an entity belongs to, None when it belongs to none
+    of them. One call shows the entity and every candidate, each with the names it appears beside."""
+    entity, speaker = entities[key], docs[key[0]]["speaker"]
+    candidates = []
+    for n, other in enumerate(found.values(), 1):
+        its, theirs = entities[other], docs[other[0]]["speaker"]
+        beside = sorted(its["cast"] & entity["cast"]) + sorted(its["cast"] - entity["cast"])
+        source = ("they do not both come from conversations" if None in (speaker, theirs) else
+                  "both come from one person's conversations" if speaker == theirs else
+                  "they come from two different people's conversations")
+        work = {(True, True): "both entities are whole documents", (True, False): "the entity is a whole document",
+                (False, True): "the candidate is a whole document",
+                (False, False): "neither entity is a whole document"}[entity["whole"], its["whole"]]
+        candidates.append(f"Candidate {n}:\n{side(other, entities, docs, graph)}\nAppears beside: {', '.join(beside[:25])}\n"
+                          f"Where they come from: {source}.\nWhat they are: {work}.")
+    newline = "\n"
+    reply = ask(f"""You are deciding which candidate, if any, is the same person, place, thing or concept as an entity. The others are different things with a similar name or description. Each is described only by what its document says. Under a candidate, "also united with it" lists other documents' instances already judged to be the same thing as it; they are context for what the entity is, and the question is not about them. Pick a candidate only when the entity and that candidate themselves are one thing, even under different names, spellings or roles, and even when one document knows it under a name the other never uses. Pick none when they are different things that share a name or a word, when one is a part, a possession, a place or an event of the other, or when nothing in their own descriptions connects them. A work is different from the person, place or thing it is named for or tells about. An entity that is a whole document is a work, whatever its title names, and it is one thing with an entity in another document that speaks of that same work. A shared role, trait or activity does not by itself connect two entities. A disagreement in kind or role is not by itself a reason to pick none; a contradiction in identity is. The reason must speak of the entity and the candidate, not of the instances united with it.
+
+A conversation is one person's own account. When the two entities come from different people's conversations, an entity known only through its relation to its speaker belongs to that speaker's life: pick none unless a name or a fact that does not depend on the speaker identifies one public thing. A given name alone identifies no one. The name of a known company, product, platform, place or published work does identify one public thing, and needs no further fact.
+
+The entity:
+{side(key, entities, docs, graph)}
+Appears beside: {', '.join(sorted(entity['cast'])[:25])}
+
+{(newline * 2).join(candidates)}
+
+Reply with a JSON object: {{"same": <the number of the candidate that is the same thing as the entity, the first listed if more than one is, or 0 if none is>, "reason": "<one sentence>"}}.""",
+                {"type": "object", "required": ["same", "reason"], "properties": {
+                    "same": {"type": "integer", "enum": list(range(len(found) + 1))}, "reason": {"type": "string"}}},
+                "match", model, "medium", calls, route)
+    return [None, *found][reply["same"]], reply["reason"]
