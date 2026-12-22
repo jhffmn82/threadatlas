@@ -1,5 +1,6 @@
 """Step 2: every document's records to one store."""
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -50,3 +51,54 @@ def load(extracted, ingested, path):
         db.executemany(f"insert into {table} values ({', '.join(fields)})", its)
     db.commit()
     return db
+
+
+def fold(text):
+    """Lowercase words joined by single spaces: the form two names are matched in."""
+    return " ".join(re.findall("[a-z0-9]+", text.casefold()))
+
+
+def read(db, ingested):
+    """(documents, entities), each a dict by its id: what matching and the judge need of the store. A document's title
+    is None when it is only the file's name, and a chat's speaker is the folder it sits in. An entity's id is its
+    document's and its node's; its cast is the folded names of the entities it shares a unit with. A chat's user is no
+    entity here, nor is a document with no title. A document as an entity has only the facts of its own record, not
+    those the ingestor left on it for want of a major entity."""
+    chats = {doc_id for doc_id, in db.execute("select doc_id from unit where kind in ('user', 'assistant')")}
+    docs = {}
+    for doc_id, title, uri, when in db.execute("select doc_id, title, source_uri, occurred_at from document"):
+        docs[doc_id] = {"title": None if title is None or Path(uri).name.startswith(title + ".") else title, "occurred_at": when,
+                        "chat": doc_id in chats, "speaker": Path(uri).parent.name if doc_id in chats else None}
+    nodes = {(n["doc_id"], n["node_id"]): n for n in read_records(ingested, "node")}
+    entities = {}
+    for (doc_id, node_id), n in nodes.items():
+        whole = node_id.endswith(":doc")
+        if whole and docs[doc_id]["title"] is None or docs[doc_id]["chat"] and fold(n["name"]) == "user":
+            continue
+        entities[doc_id, node_id] = {"name": n["name"], "kind": n["kind"], "names": n.get("names", [n["name"]]), "forms": [],
+                                     "abstract": None, "facts": [], "cast": set(), "whole": whole}
+    for doc_id, node_id, form in db.execute("select doc_id, node_id, alias from alias"):
+        if (doc_id, node_id) in entities:
+            entities[doc_id, node_id]["forms"].append(form)
+    for doc_id, node_id, text in db.execute("select doc_id, node_id, text from abstract"):
+        if (doc_id, node_id) in entities:
+            entities[doc_id, node_id]["abstract"] = text
+    for doc_id, node_id, predicate, obj, is_node, qualifiers, quote in db.execute(
+            "select doc_id, subject, predicate, object, object_is_node, qualifiers, quote from fact order by doc_id, fact_id"):
+        e = entities.get((doc_id, node_id))
+        if e and e["whole"] == (quote is None):
+            value = nodes[doc_id, obj]["name"] if is_node else obj
+            e["facts"].append(f"{predicate.replace('_', ' ')} {value}" + (f" ({qualifiers})" if qualifiers else ""))
+    beside = {}
+    for edge in read_records(ingested, "edge"):
+        if edge["predicate"] == "appears_in" and (edge["doc_id"], edge["subject"]) in entities:
+            for unit in edge["units"]:
+                beside.setdefault((edge["doc_id"], unit), []).append(entities[edge["doc_id"], edge["subject"]])
+    for (doc_id, _), its in beside.items():
+        names = {fold(e["name"]) for e in its}
+        for e in its:
+            e["cast"] |= names - {fold(e["name"])}
+        whole = entities.get((doc_id, f"{doc_id[:8]}:doc"))
+        if whole:
+            whole["cast"] |= names
+    return docs, entities
