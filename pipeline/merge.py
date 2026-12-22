@@ -144,6 +144,11 @@ def offer(entity, vector, graph, floor=0.80, most=5):
     return found
 
 
+def called(doc):
+    """What a document is called: its title, or what it is and its date when it has none."""
+    return doc["title"] or f"{'a conversation' if doc['chat'] else 'an untitled work'} of {(doc['occurred_at'] or 'unknown date')[:10]}"
+
+
 def side(key, entities, docs, graph, others=5):
     """An entity as the judge sees it: its text, then a line for each of `others` more of its parent's entities, those
     with the most facts first."""
@@ -154,8 +159,7 @@ def side(key, entities, docs, graph, others=5):
         lines.append("also united with it, in other documents (context only):")
     for k in rest[:others]:
         e, doc = entities[k], docs[k[0]]
-        title = doc["title"] or f"{'a conversation' if doc['chat'] else 'an untitled work'} of {(doc['occurred_at'] or 'unknown date')[:10]}"
-        lines.append(f"  - {e['name']} ({e['kind']}) in {title}: {(e['abstract'] or '; '.join(e['facts'][:4]))[:300]}")
+        lines.append(f"  - {e['name']} ({e['kind']}) in {called(doc)}: {(e['abstract'] or '; '.join(e['facts'][:4]))[:300]}")
     if len(rest) > others:
         lines.append(f"  - and {len(rest) - others} more")
     return "\n".join(lines)
@@ -281,3 +285,40 @@ def join(docs, entities, apart, graph, model, chat_model, calls, route=codex, mo
             for key in members[second]:
                 parent[key] = first
             members[first] += members.pop(second)
+
+
+def describe(docs, entities, graph, model, calls, route=codex, most=20):
+    """Every parent written out: {parent: {name, kind, lines}}, with a line for each entity on its part in its document,
+    those with the most facts first. A parent of one is copied from it. The rest go to the model, `most` entities to a
+    call, and a parent's first call gives its name, one its entities carry, and its kind."""
+    written, jobs = {}, []
+    for parent, members in graph["members"].items():
+        keys = sorted(members, key=lambda key: (-len(entities[key]["facts"]), key))
+        e = entities[keys[0]]
+        written[parent] = {"name": e["name"], "kind": e["kind"], "lines": []}
+        if len(keys) == 1:
+            own = e["abstract"] or "; ".join(e["facts"][:12]) or e["name"]
+            written[parent]["lines"].append((keys[0], f"In {called(docs[keys[0][0]])}: {own}"))
+        else:
+            jobs += [(parent, keys[n:n + most]) for n in range(0, len(keys), most)]
+
+    def write(job):
+        keys = job[1]
+        names = sorted({name for key in keys for name in entities[key]["names"] + entities[key]["forms"]})
+        instances = "\n\n".join(f"[{n}] {about(entities[key], docs[key[0]])}\ndocument: {called(docs[key[0]])}"
+                                for n, key in enumerate(keys, 1))
+        return ask(f"""A global entity is described by its instances, the entities that documents hold of it. Below are the instances of one global entity, numbered. Give it a name and a kind, and write one line per instance saying what part that instance played in its document. The name must be one the instances actually use (a name or an alias listed below), the one a reader would look for first. The kind is one or two words. Each line says only what that instance's description says, in the third person, naming the document.
+
+{instances}
+
+Reply with a JSON object: {{"name": "<name>", "kind": "<kind>", "lines": [<{len(keys)} strings, one per instance, in order>]}}.""",
+                   {"type": "object", "required": ["name", "kind", "lines"], "properties": {
+                       "name": {"type": "string", "enum": names}, "kind": {"type": "string"},
+                       "lines": {"type": "array", "items": {"type": "string"}}}},
+                   "describe", model, "low", calls, route)
+
+    for (parent, keys), reply in zip(jobs, run_all(write, jobs)):
+        if not written[parent]["lines"]:
+            written[parent].update(name=reply["name"], kind=reply["kind"])
+        written[parent]["lines"] += zip(keys, reply["lines"])
+    return written
