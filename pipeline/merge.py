@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy
 import tiktoken
 
-from shared import ask, codex, embed, read_records, run_all, sentences
+from shared import ask, codex, embed, read_records, run_all, sentences, write_records
 
 TABLES = """
 create table document (doc_id text primary key, title text, author text, occurred_at text, source_uri text);
@@ -411,3 +411,21 @@ def index(db, docs, extracted, path):
     db.execute("insert into vec_header values ('BAAI/bge-small-en-v1.5', 384)")
     numpy.save(Path(path).with_suffix(".npy"), embed([row[3] for row in meanings]).astype(numpy.float16))
     db.commit()
+
+
+def merge(extracted, ingested, out, model, light, calls, route=codex):
+    """The whole stage: every document's records to one store in the folder `out`, as `threadatlas.sqlite` and
+    `threadatlas.npy`, with the judge's verdicts in `verdicts.jsonl`. The model `model` judges, and `light` judges what
+    comes from a chat and describes the parents. The store is built new each time."""
+    path = Path(out, "threadatlas.sqlite")
+    path.unlink(missing_ok=True)
+    db = load(extracted, ingested, path)
+    docs, entities = read(db, ingested)
+    apart = ruled_apart(ingested, entities)
+    graph = place(docs, entities, apart, model, light, calls, route)
+    join(docs, entities, apart, graph, model, light, calls, route)
+    write_records(out, [{"record": "verdict", **row} for row in graph["ledger"]])
+    save(db, docs, entities, describe(docs, entities, graph, light, calls, route))
+    chunk(db, extracted)
+    index(db, docs, extracted, path)
+    db.close()
