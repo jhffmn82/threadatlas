@@ -84,3 +84,83 @@ Return JSON {{"entities": [{{"name", "named", "kind", "salience", "surface_forms
                             "why": "every span already claimed by an earlier entity" if found else "no surface form in unit",
                             "forms": e["surface_forms"][:5]})
     return kept, dropped
+
+
+FACT_SHAPE = {"type": "object", "required": ["facts"], "properties": {"facts": {"type": "array", "items": {
+    "type": "object", "required": ["subject", "predicate", "object", "quote"], "properties": {
+        "subject": {"type": "string"}, "predicate": {"type": "string"}, "object": {"type": "string"},
+        "qualifiers": {"type": ["string", "null"]}, "quote": {"type": "string"}}}}}}
+
+
+def norm(s):
+    """One space between words, case folded."""
+    return " ".join(s.split()).casefold()
+
+
+def snake(s):
+    """A predicate in lowercase_snake_case."""
+    return re.sub(r"[\W_]+", "_", s.lower()).strip("_")
+
+
+def fact_text(f):
+    """A fact without its subject: its predicate, object and qualifiers."""
+    return f"{f['predicate']} {f['object']}" + (f" [{f['qualifiers']}]" if f["qualifiers"] else "")
+
+
+def loose_name(name):
+    """A name as the model may write it back: case folded, one space between words, a leading article dropped."""
+    return re.sub(r"^(the|a|an) ", "", norm(name))
+
+
+def facts(doc, unit, listed, cap, model, calls, route):
+    """(kept, rejected): the facts the model states about a unit's entities, `listed`, in one call per part
+    of about `cap` words. A fact is kept when its subject is a listed entity, its object is not its subject,
+    its quote is found in the part it was read from, and the unit does not have the fact already."""
+    text = doc["text"][unit["start"]:unit["end"]]
+    names = [e["name"] for e in listed]
+    known = {loose_name(n): n for n in names}
+    kept, rejected, seen = [], [], set()
+    for first, last in cut(text, cap):
+        part = text[first:last]
+        reply = ask(f"""TEXT ({unit['label']}):
+{part}
+
+Above is part of a longer document; below, the entities of the section it is from. For each entity, give every lasting fact the text states about it: what it is, its attributes, its relationships to the other entities. Leave out passing actions and remarks.
+
+Return JSON {{"facts": [{{"subject", "predicate", "object", "qualifiers", "quote"}}]}} where:
+- subject: a name from ENTITIES, exactly as written
+- predicate: the relation in snake_case, present tense; is_a for what kind of thing the subject is
+- object: another entity's name exactly as written when the fact relates two entities, else a short value
+- qualifiers: a short phrase for role, manner or condition, else null
+- quote: one continuous passage of the text that states the fact, copied exactly with nothing skipped
+- each fact is one attribute or one relationship
+- a relationship between a major entity and a minor one is stated once, with the major as subject
+
+ENTITIES: {", ".join(names)}
+MAJOR: {", ".join(e["name"] for e in listed if e["major"])}""",
+                    FACT_SHAPE, "facts", model, "low", calls, route)
+        for f in reply["facts"]:
+            written, obj = f["subject"].strip(), f["object"].strip()
+            subject = written if written in names else known.get(loose_name(written))
+            predicate = snake(f["predicate"]) or "related_to"
+            if obj not in names and any(ch.isupper() for ch in obj):
+                obj = known.get(loose_name(obj), obj)
+            start, end, how = find(part, f["quote"])
+            if subject is None:
+                why = "unlisted_subject"
+            elif norm(obj) == norm(subject):
+                why = "self_reference"
+            elif start is None:
+                why = how
+            elif (subject, predicate, norm(obj)) in seen:
+                why = "duplicate"
+            else:
+                seen.add((subject, predicate, norm(obj)))
+                at = unit["start"] + first
+                kept.append({"fact_id": f"{doc['doc_id'][:8]}:u{unit['position']}:f{len(kept) + 1}", "subject": subject,
+                             "predicate": predicate, "object": obj, "object_is_entity": obj in names,
+                             "qualifiers": f.get("qualifiers") or None, "unit_id": unit["unit_id"],
+                             "quote": part[start:end], "quote_start": at + start, "quote_end": at + end, "matched_by": how})
+                continue
+            rejected.append({"subject": written, "predicate": predicate, "object": obj, "quote": f["quote"][:160], "category": why})
+    return kept, rejected
