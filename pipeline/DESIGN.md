@@ -36,7 +36,7 @@ Shared, in `shared.py`:
 | `ask` | One model call: a prompt and the shape of the reply go in, a checked reply comes out, or the run stops. Each reply that fits is kept, so a rerun reads it back. | every stage |
 | `run_all` | Run many calls side by side in a rolling pool. | every stage |
 | `write_records`, `read_records` | Write a run's records to one file a type when the run ends, and read them back. | every stage |
-| `sentences` | The start and end of each sentence of a text. | extractor, `cut` |
+| `sentences` | The start and end of each sentence of a text. | extractor, `cut`, merge |
 | `cut` | Cut a text into even parts of about a given number of words, each cut at a natural break. | extractor, ingestor |
 | `find` | Find a quote in a text and return where it is and how it was found, or why it was not. | ingestor |
 | `surface_spans` | Each place a name stands in a text as whole words. | ingestor |
@@ -111,12 +111,42 @@ Where it differs from V1:
 
 Global merge, in `merge.py`:
 
-1. `load`: refuse the load if any quote does not slice from its text.
-2. `offer`: for each entity, the parents it might belong to, by name and by vector.
-3. `judge`: one pair, same or different, with the verdict logged.
-4. `place`: attach the entity or found a new parent.
-5. `describe`: a parent's name, kind and a line per instance.
-6. `index`: each fact's text, each summary and the source chunks into the keyword and vector indexes.
+1. `load`: every document's records into V1's tables. A quote that is not its text at its offsets stops the load.
+2. `read`: each entity as matching and the judge see it: its names, its summary or facts, and the names beside it.
+3. `offer`: up to five parents an entity might belong to. Those that share a name with it come first, a name being one
+   with a capital letter or a digit; then those at similarity 0.80 or more.
+4. `judge`: one call shows an entity with all its offers and picks one or none.
+5. `place`: documents go one at a time, oldest first. An entity joins the parent picked, or founds one.
+6. `join`: parents that share a name and have not been compared are judged a pair a call, and united when they are one
+   thing.
+7. `describe`: a parent's name, its kind and a line for each of its entities.
+8. `save`: the parents, and each entity's link to its parent. A person whose chats were read is one parent.
+9. `weigh`: how much of a book or paper each parent is, which says how related two of them are.
+10. `belongs`: one call shows a book or paper with up to five bodies of work and picks one or none.
+11. `shelve`: the books and papers into bodies of work, one at a time, oldest first; then the bodies are compared.
+12. `catalogue`: each body of two works or more gets a name, a description and subgroups, for the wiki.
+13. `chunk`: each unit cut into chunks of 256 tokens, with the facts each one holds.
+14. `index`: facts, summaries and chunks into the keyword and vector indexes.
+15. `merge`: the blocks run in order, to `threadatlas.sqlite`, `threadatlas.npy` and `verdicts.jsonl`.
+
+Where it differs from V1:
+
+- Documents are placed one at a time and the parents joined once, at the end; V1 placed 32 side by side and joined after
+  each tenth of the corpus.
+- The judge sees all of an entity's offers in one call; V1 took a call for each, up to five.
+- Only an entity's names are matched as names; V1 also matched its surface forms.
+- An accent is dropped and its letter kept; V1 dropped the letter, so "Brahmâ" matched "Brahm".
+- An "is a" fact never unites two entities; V1 put such a pair to the judge.
+- Two entities the ingestor's judge called different never share a parent; V1 did not check.
+- `describe` has the model write every entity's line; V1 stopped at a parent's first twenty.
+- A chunk stays inside one unit and carries its id; V1 cut across the whole document.
+- Sentences are cut with the shared `sentences`; V1 had its own rule.
+- `belongs` shows every body in one call, by its works' titles; V1 took a call for each, and showed its name and
+  description.
+- Bodies are compared once and named last; V1 did both after each tenth of the corpus.
+- Chats get no collections; V1 grouped them by topic.
+- A body with only one subgroup is stored without it; V1 stored it.
+- `load` does not clear LongMemEval's answer marks, as V1's did; that belongs to the step that makes the files.
 
 Retrieval, in `retrieval.py`:
 
@@ -147,8 +177,3 @@ Where it differs from V1:
 - No branch for one corpus. File formats are told apart in `load` and nowhere else.
 - A comment says what the code does, not how it came to be.
 - Settings are arguments.
-
-## Not yet decided
-
-- Merge: whether an "is a" link inside a document may unite two existing parents.
-- Merge: V1 offers a parent by name only when the name has a capital letter or a digit.
