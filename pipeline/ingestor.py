@@ -4,38 +4,35 @@ from collections import Counter
 
 from shared import ask, cut, embed, find, run_all, surface_spans
 
-SKIP_SHAPE = {"type": "object", "required": ["exclude"], "properties": {"exclude": {"type": "array", "items": {
-    "type": "object", "required": ["kind", "reason"], "properties": {"kind": {"type": "string"}, "reason": {"type": "string"}}}}}}
+SKIP_SHAPE = {"type": "object", "required": ["units"], "properties": {"units": {"type": "array", "items": {
+    "type": "object", "required": ["unit", "reason", "verdict"], "properties": {
+        "unit": {"type": ["integer", "string"]}, "reason": {"type": "string"},
+        "verdict": {"type": "string", "enum": ["leave out", "keep"]}}}}}}
 
 
-def skip(doc, units, model, calls, route):
-    """The kinds of unit that are not the work, each with the reason: {kind: reason}. The model names
-    them in one call. A document with one unit to read loses its front matter and licence with no
-    call, a document of one kind loses nothing, and a chat's turns are never offered."""
-    rule = ("front_matter", "license")
-    if sum(u["kind"] not in rule for u in units) == 1:
-        return {u["kind"]: f"{u['kind'].replace('_', ' ')}: not the work itself" for u in units if u["kind"] in rule}
-    kinds = {}
-    for u in units:
-        if u["kind"] not in ("user", "assistant"):
-            text = doc["text"][u["start"]:u["end"]]
-            first = " ".join(text.strip().split("\n", 1)[0].split())[:120]
-            kinds.setdefault(u["kind"], []).append(
-                f"  unit {u['position']} ({u['label'][:40]}, {len(text.split()):,} words): {first}")
-    if len(kinds) < 2:
+def skip(doc, units, words, model, calls, route):
+    """The units that are not the work, each with the reason: {position: reason}. The model names them in one
+    call, shown the first `words` words of each unit. A chat, or a document of one unit, is read whole."""
+    if len(units) < 2 or units[0]["kind"] in ("user", "assistant"):
         return {}
-    listing = "\n".join(f"KIND {kind}: {len(lines)} unit(s)\n" + "\n".join(lines) + "\n" for kind, lines in kinds.items())
+    listing = ""
+    for u in units:
+        text = doc["text"][u["start"]:u["end"]]
+        opening = re.match(rf"\s*(?:\S+\s*){{0,{words}}}", text)[0].strip()
+        listing += f"UNIT {u['position']} ({u['label']}; {u['kind']}; {len(text.split()):,} words)\n{opening}\n\n"
     reply = ask(f"""We are building the record of a work: the entities it is about and the facts it states about them, read from its text one unit at a time. Text that is not the work itself, such as publishing boilerplate, a license, a dedication, a table of contents, a reference list, an index, or an appendix of apparatus, would only pollute that record and should not be read at all.
 
 THE DOCUMENT: {doc['title'] or doc['source_uri']}, by {doc['author'] or 'an unknown author'}; source class {doc['source_class']}; dated {doc['occurred_at'] or 'unknown'}; {len(units)} units in all.
 
-Its units, grouped by the kind the splitter gave them, each with its first line:
+Its units, each with its number, its label, the kind the splitter gave it, its length, and its first {words} words:
 
 {listing}
-Which kinds, if any, should be left out entirely? A kind is left out whole, so keep a kind in when any of its units is part of the work (an abstract, or an introduction by the author, for instance). Return JSON {{"exclude": [{{"kind", "reason"}}]}}; an empty list means read everything.""",
+Above are the units of the document. Which of them, if any, should be left out? Judge each on its own text; its label and kind may be wrong. A unit that holds only text that is not the work is left out. A unit that also holds some of the work, such as an abstract or the author's own introduction, is kept.
+
+Return JSON {{"units": [{{"unit", "reason", "verdict": "leave out" | "keep"}}]}}, with an entry for each unit you thought of leaving out: its number, one sentence of reason, then the verdict. An empty list means read everything.""",
                 SKIP_SHAPE, "skip", model, "low", calls, route)
-    named = {x["kind"].strip().strip("'\"").casefold(): x["reason"] for x in reply["exclude"]}
-    return {kind: named[kind.casefold()] for kind in kinds if kind.casefold() in named}
+    out = {str(x["unit"]).strip(): x["reason"] for x in reply["units"] if x["verdict"] == "leave out"}
+    return {u["position"]: out[str(u["position"])] for u in units if str(u["position"]) in out}
 
 
 ENTITY_SHAPE = {"type": "object", "required": ["entities"], "properties": {"entities": {"type": "array", "items": {
@@ -752,7 +749,7 @@ def write(doc, excluded, read, told, lost, entities, abstract, claimed, flagged,
     major's cells; the claims; the abstracts; the ledger; the document's own facts, which have
     no quote; every fact `verify` did not drop, in its wording after `verify` and filed by that wording;
     a row for each fact `verify` dropped and for each entity and fact the readings left out (`lost`); and a
-    completion record with the kinds `skip` left out and the counts no other record gives."""
+    completion record with the units `skip` left out and the counts no other record gives."""
     tag = doc["doc_id"][:8]
     doc_node, title = f"{tag}:doc", doc["title"] or doc["source_uri"]
     unit_of = {unit["unit_id"]: unit for unit, _, _ in read}
@@ -813,20 +810,20 @@ def write(doc, excluded, read, told, lost, entities, abstract, claimed, flagged,
     out += [{"record": "rejection", "stage": "verify", "unit_id": by_id[fid]["unit_id"], "category": "unsupported",
              **{k: by_id[fid][k] for k in ("subject", "predicate", "object", "quote")}, "why": why} for fid, why in dropped.items()]
     out += [{"record": "rejection", **row} for row in lost]
-    out.append({"record": "completion", "excluded": excluded, "counts": {
+    out.append({"record": "completion", "excluded": [{"position": p, "reason": why} for p, why in excluded.items()], "counts": {
         "unit_entities": sum(len(listed) for _, listed, _ in read), "majors": len(majors), "minors": len(entities) - len(majors),
         "facts_kept": len(by_id), "facts_flagged": len(flagged)}})
     return [{"doc_id": doc["doc_id"], **record} for record in out]
 
 
-def ingest(doc, reader, judge, calls, route, fact_words=500, chat_chars=40000, similar_enough=0.35, max_tries=5,
-           pairs_per_call=10, abstract_words=400, min_facts=4, facts_per_check=60):
+def ingest(doc, reader, judge, calls, route, skip_words=500, fact_words=500, chat_chars=40000, similar_enough=0.35,
+           max_tries=5, pairs_per_call=10, abstract_words=400, min_facts=4, facts_per_check=60):
     """One document's records, start to finish. The model `reader` reads the text and checks the facts; the
     model `judge` joins entities and writes the abstracts and the claims. A chat is read over all its turns
     at once, its abstract is its reading's summary, and it gets no claims. In any other document the units
     are read side by side, each on its own, and a unit with no entities gets no further call."""
-    excluded = skip(doc, doc["units"], reader, calls, route)
-    units = [u for u in doc["units"] if u["kind"] not in excluded]
+    excluded = skip(doc, doc["units"], skip_words, reader, calls, route)
+    units = [u for u in doc["units"] if u["position"] not in excluded]
     chat = any(u["kind"] in ("user", "assistant") for u in units)
     if chat:
         stated, rejected, abstract = session(doc, units, chat_chars, reader, calls, route)
