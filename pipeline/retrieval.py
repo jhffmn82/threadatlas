@@ -314,3 +314,14 @@ def pack(store, bundles, budget, items=None):
             packet.append(text)
             used, shown, previous = used + size, after, top
     return packet, used
+
+
+def retrieve(store, question, docs=None, kinds=None, hits=40, hops=1, reranked=True, budget=12000, items=None):
+    """(the packet, its size in tokens, the pool): the bundles that answer the question, best first, as text, and
+    every record they were chosen from with its value."""
+    score = similarity(store, question)
+    pool = fuse(store, search(store, question, score, docs, kinds, hits), score, docs)
+    walk(store, pool, score, docs, hops)
+    if reranked:
+        rerank(store, question, pool)
+    return *pack(store, bundle(store, pool), budget, items), pool
