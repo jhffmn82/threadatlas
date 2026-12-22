@@ -20,12 +20,15 @@ create table fact (doc_id text, fact_id text, subject text, subject_name text, p
 create table adjudicated_fact (doc_id text, node_id text, predicate text, object text, qualifiers text, from_facts text);
 create table cell (doc_id text, node_id text, unit_id text, text text);
 create table abstract (doc_id text, node_id text, text text);
+create table parent (parent_id integer primary key, name text, kind text, aliases text, summary text);
+create table instance_of (doc_id text, node_id text, parent_id integer, primary key (doc_id, node_id));
 create index unit_doc on unit (doc_id);
 create index alias_node on alias (doc_id, node_id);
 create index fact_subject on fact (doc_id, subject);
 create index adjudicated_node on adjudicated_fact (doc_id, node_id);
 create index cell_node on cell (doc_id, node_id);
 create index abstract_node on abstract (doc_id, node_id);
+create index instance_parent on instance_of (parent_id);
 """
 
 
@@ -322,3 +325,21 @@ Reply with a JSON object: {{"name": "<name>", "kind": "<kind>", "lines": [<{len(
             written[parent].update(name=reply["name"], kind=reply["kind"])
         written[parent]["lines"] += zip(keys, reply["lines"])
     return written
+
+
+def save(db, docs, entities, written):
+    """The parents into the store, each with every name of its entities, and each entity's link to its parent. A person
+    whose chats were read is a parent too, over the `user` of each of their chats, oldest first."""
+    parents = [(p["name"], p["kind"], {name for key, _ in p["lines"] for name in entities[key]["names"] + entities[key]["forms"]},
+                p["lines"]) for p in written.values()]
+    speakers = {}
+    for doc_id, node_id, name in db.execute(
+            "select doc_id, node_id, name from node join document using (doc_id) order by occurred_at, doc_id"):
+        if docs[doc_id]["chat"] and fold(name) == "user":
+            speakers.setdefault(docs[doc_id]["speaker"], []).append(((doc_id, node_id), f"The user in {called(docs[doc_id])}."))
+    parents += [("user", "person", {"user"}, lines) for _, lines in sorted(speakers.items())]
+    for n, (name, kind, names, lines) in enumerate(parents):
+        db.execute("insert into parent values (?, ?, ?, ?, ?)", (n, name, kind, json.dumps(sorted(names), ensure_ascii=False),
+                                                                 "\n".join(f"[{node_id}] {line}" for (_, node_id), line in lines)))
+        db.executemany("insert into instance_of values (?, ?, ?)", [(*key, n) for key, _ in lines])
+    db.commit()
