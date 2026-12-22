@@ -100,6 +100,7 @@ Where it differs from V1:
 - A fact about a minor entity that points at no major one is stored on the document as `mentioned`, with its
   unit; V1 did this only in chats.
 - `verify` records which pass dropped a fact.
+- `verify` rechecks only a fact it reworded; V1 also rechecked one the second look upheld.
 - A fact has no `valid_from`, `author`, `tier` or `rank`.
 
 Global merge, in `merge.py`:
