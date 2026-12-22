@@ -71,7 +71,7 @@ Where it differs from V1:
 
 Ingestor, in `ingestor.py`. It is V1's ingestor with facts read in windows.
 
-1. `skip`: leave out the kinds of unit that are not the work.
+1. `skip`: leave out the units that are not the work, each judged on its first 500 words.
 2. `entities`: per unit, the entities the text names, each major or minor.
 3. `facts`: per window of about 500 words, facts with a verbatim quote, kept when `find` locates it.
 4. `cells`: per unit, a summary and a line for each major entity.
@@ -89,7 +89,7 @@ Ingestor, in `ingestor.py`. It is V1's ingestor with facts read in windows.
 Where it differs from V1:
 
 - Facts are read in windows of about 500 words; V1 read a whole unit in one call.
-- `skip` may leave out more than half of a document's units.
+- `skip` judges each unit; V1 judged whole kinds by their units' first lines, and never left out more than half.
 - The prompts for entities, facts, chats, salience and the judge are shorter.
 - `reconcile` matches a name to a name or a surface form, never two surface forms, and what an entity is said to
   be never offers a pair.
