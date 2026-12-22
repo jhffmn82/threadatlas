@@ -69,7 +69,7 @@ def ask(prompt, shape, stage, model, effort, calls, route=codex, limit=900):
     with the error, and a second miss stops the run. A reply that fits is kept in `calls`, where a rerun reads
     it back."""
     key = hashlib.sha256(json.dumps([model, effort, prompt]).encode()).hexdigest()
-    with closing(sqlite3.connect(calls)) as db:
+    with closing(sqlite3.connect(calls, timeout=limit)) as db:
         db.execute("create table if not exists call (key primary key, stage, model, effort, prompt, reply)")
         kept = db.execute("select reply from call where key = ?", (key,)).fetchone()
         if kept:
