@@ -86,14 +86,16 @@ def fuse(store, lists, score, docs):
 def links(store, record, docs):
     """The records one step from this one in the graph, a list for each kind of link. A fact belongs to its subject
     and, when its object is an entity, to that one too: it leads to the cell of each in its unit, and to the chunks it
-    was read from. A chunk leads to the facts read from it. A cell leads to the cells before and after it and to its
-    entity's facts in its unit, and an abstract to its entity's cells and facts, or to all the document's facts when
-    the entity is the document. Each of the three also leads to its entity's abstract, and to those of the same entity
-    in the other `docs`."""
+    was read from. A chunk leads to the facts read from it and to its unit's cells. A cell leads to the cells before
+    and after it, and to its entity's facts and all the chunks in its unit. An abstract leads to its entity's cells and
+    facts, or to all the document's facts when the entity is the document. Each but a chunk also leads to its entity's
+    abstract, and to those of the same entity in the other `docs`."""
     kind, doc_id, record_id = record
     ask = lambda sql, *values: store["db"].execute(sql, values).fetchall()
     if kind == "chunk":
-        return [ask("select 'fact', doc_id, fact_id from fact_in_chunk where (doc_id, chunk_id) = (?, ?)", *record[1:])]
+        return [ask("select 'fact', doc_id, fact_id from fact_in_chunk where (doc_id, chunk_id) = (?, ?)", *record[1:]),
+                ask("select 'cell', doc_id, node_id || '@' || unit_id from chunk join cell using (doc_id, unit_id) "
+                    "where (doc_id, chunk_id) = (?, ?)", *record[1:])]
     node_id, _, unit_id = record_id.partition("@")
     entities = [node_id]
     if kind == "fact":
@@ -112,6 +114,9 @@ def links(store, record, docs):
                     "doc_id = ?1 and kind = 'document'))", doc_id, node_id, unit_id)
         at = cells.index(record) if kind == "cell" else 0
         found = [cells[max(at - 1, 0):at + 2] if kind == "cell" else cells, facts]
+        if kind == "cell":
+            found.append(ask("select 'chunk', doc_id, chunk_id from chunk where (doc_id, unit_id) = (?, ?)",
+                             doc_id, unit_id))
     for entity in entities:
         others = ask("select b.doc_id, b.node_id from instance_of a join instance_of b using (parent_id) where "
                      "(a.doc_id, a.node_id) = (?, ?) and (b.doc_id, b.node_id) != (a.doc_id, a.node_id)",
