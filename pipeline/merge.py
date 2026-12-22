@@ -5,6 +5,8 @@ import sqlite3
 import unicodedata
 from pathlib import Path
 
+import numpy
+
 from shared import read_records
 
 TABLES = """
@@ -119,3 +121,24 @@ def about(entity, doc):
     elif entity["facts"]:
         lines.append("facts: " + "; ".join(entity["facts"][:12]))
     return "\n".join(lines)
+
+
+def names_of(entity):
+    """The folded names a match may be made on: those with a capital letter or a digit, a leading article aside."""
+    return {fold(name) for name in entity["names"]
+            if any(c.isupper() or c.isdigit() for c in re.sub("^(the|a|an) ", "", name, flags=re.IGNORECASE))}
+
+
+def offer(entity, vector, graph, floor=0.80, most=5):
+    """The parents an entity is judged against, likeliest first, each with its entity that was found: {parent: entity}.
+    Those holding an entity of the same name come first, then those holding one at similarity `floor` or more, the
+    closer first in each."""
+    near = graph["vectors"][:len(graph["keys"])] @ vector
+    named = {row for name in names_of(entity) for row in graph["named"].get(name, ())}
+    found = {}
+    for row in sorted(named.union(numpy.nonzero(near >= floor)[0]), key=lambda row: (row in named, near[row]), reverse=True):
+        key = graph["keys"][row]
+        found.setdefault(graph["parent"][key], key)
+        if len(found) == most:
+            break
+    return found
