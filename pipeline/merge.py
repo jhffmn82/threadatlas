@@ -102,3 +102,18 @@ def read(db, ingested):
         if whole:
             whole["cast"] |= names
     return docs, entities
+
+
+def about(entity, doc):
+    """An entity in words: what similarity compares and the judge reads."""
+    lines = [f"name: {entity['name']}", f"kind: {entity['kind']}"]
+    forms = [form for form in entity["forms"] if form != entity["name"]]
+    if forms:
+        lines.append("also called: " + "; ".join(forms[:15]))
+    if doc["title"]:
+        lines.append(f"document: {doc['title']}")
+    if entity["abstract"]:
+        lines.append("summary: " + entity["abstract"])
+    elif entity["facts"]:
+        lines.append("facts: " + "; ".join(entity["facts"][:12]))
+    return "\n".join(lines)
