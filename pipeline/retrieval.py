@@ -9,7 +9,10 @@ import numpy
 
 from shared import embed, read_records
 
-K = 60     # reciprocal rank fusion's constant
+K = 60            # reciprocal rank fusion's constant
+FRONTIER = 20     # records a step of the walk goes on from
+STEP = 10         # records a step takes along one kind of link
+DISCOUNT = 0.8    # what each step takes a record's similarity down to
 
 
 def open_store(folder, extracted):
@@ -77,3 +80,61 @@ def fuse(store, lists, score, docs):
         for record in sorted(found, key=lambda r: (-near(r), r))[:10]:
             pool.setdefault(record, value[parent] + near(record))
     return pool
+
+
+def links(store, record, docs):
+    """The records one step from this one in the graph, a list for each kind of link. A fact belongs to its subject
+    and, when its object is an entity, to that one too: it leads to the cell of each in its unit, and to the chunks it
+    was read from. A chunk leads to the facts read from it. A cell leads to the cells before and after it and to its
+    entity's facts in its unit, and an abstract to its entity's cells and facts, or to all the document's facts when
+    the entity is the document. Each of the three also leads to its entity's abstract, and to those of the same entity
+    in the other `docs`."""
+    kind, doc_id, record_id = record
+    ask = lambda sql, *values: store["db"].execute(sql, values).fetchall()
+    if kind == "chunk":
+        return [ask("select 'fact', doc_id, fact_id from fact_in_chunk where (doc_id, chunk_id) = (?, ?)", *record[1:])]
+    node_id, _, unit_id = record_id.partition("@")
+    entities = [node_id]
+    if kind == "fact":
+        [(subject, thing, is_node, unit_id)] = ask(
+            "select subject, object, object_is_node, unit_id from fact where (doc_id, fact_id) = (?, ?)", *record[1:])
+        entities = [subject, thing] if is_node else [subject]
+        cells = [("cell", doc_id, f"{entity}@{unit_id}") for entity in entities]
+        found = [[cell for cell in cells if cell in store["place"]],
+                 ask("select 'chunk', doc_id, chunk_id from fact_in_chunk where (doc_id, fact_id) = (?, ?)",
+                     *record[1:])]
+    else:
+        cells = ask("select 'cell', cell.doc_id, node_id || '@' || unit_id from cell join unit using (unit_id) "
+                    "where (cell.doc_id, node_id) = (?, ?) order by position", doc_id, node_id)
+        facts = ask("select 'fact', doc_id, fact_id from fact where doc_id = ?1 and ?3 in ('', unit_id) and (subject = "
+                    "?2 or object_is_node and object = ?2 or ?3 = '' and ?2 = (select node_id from node where "
+                    "doc_id = ?1 and kind = 'document'))", doc_id, node_id, unit_id)
+        at = cells.index(record) if kind == "cell" else 0
+        found = [cells[max(at - 1, 0):at + 2] if kind == "cell" else cells, facts]
+    for entity in entities:
+        others = ask("select b.doc_id, b.node_id from instance_of a join instance_of b using (parent_id) where "
+                     "(a.doc_id, a.node_id) = (?, ?) and (b.doc_id, b.node_id) != (a.doc_id, a.node_id)",
+                     doc_id, entity)
+        found += [[abstract_of(store, doc_id, entity)],
+                  [abstract_of(store, *i) for i in others if docs is None or i[0] in docs]]
+    return found
+
+
+def walk(store, pool, score, docs, hops):
+    """Adds to `pool` the records within `hops` steps of it. A step goes on from the FRONTIER best records of the last,
+    and takes along each kind of link the STEP closest to the question. A record is worth its similarity times
+    DISCOUNT for each step, and the records reached are valued by their rank as a third list is."""
+    near = lambda record: float(score[store["place"][record]])
+    best = lambda worth: sorted(worth, key=lambda record: (-worth[record], record))
+    reached, start = {}, best(pool)[:FRONTIER]
+    for hop in range(1, hops + 1):
+        new = {}
+        for record in start:
+            for linked in links(store, record, docs):
+                for other in best({r: near(r) for r in linked if r not in (None, record)})[:STEP]:
+                    if other not in pool and other not in reached:
+                        new[other] = near(other) * DISCOUNT ** hop
+        reached.update(new)
+        start = best(new)[:FRONTIER]
+    for rank, record in enumerate(best(reached), 1):
+        pool[record] = 1 / (K + rank) + 1e-12 * near(record)
