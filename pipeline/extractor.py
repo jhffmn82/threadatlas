@@ -214,6 +214,45 @@ def split(text, pieces, cap=4000):
     return out
 
 
+MERGE = """Below are the pieces of one document in order, each with its kind, its length in words, and its heading; every piece under %d words also shows its whole text. Decide for each short piece whether it belongs with the piece before it, with the piece after it, or stands on its own: a bare heading, a part title, or a title line belongs with what follows it; a closing line or a sliver cut off a paragraph belongs with what precedes it; a short poem, letter, entry, or note that is a piece in its own right stands alone. Answer with JSON only: {"merges": [{"index": n, "into": "previous" or "next" or "alone"}, ...]}, one entry per short piece, index from the list.
+
+%s
+"""
+MERGE_SHAPE = {"required": ["merges"], "properties": {"merges": {"type": "array", "items": {
+    "required": ["index", "into"], "properties": {
+        "index": {"type": "integer"}, "into": {"type": "string", "enum": ["previous", "next", "alone"]}}}}}}
+
+
+def bodies(text, pieces):
+    """The text of each piece."""
+    edges = [p["start"] for p in pieces] + [len(text)]
+    return [text[start:end] for start, end in zip(edges, edges[1:])]
+
+
+def merge(text, pieces, model, effort, calls, short=100):
+    """The pieces, with each one under `short` words joined to the piece before or after it when the model says it
+    belongs there. Pieces of two kinds never join. A joined piece has the label of each heading in it."""
+    inside = bodies(text, pieces)
+    size = [len(body.split()) for body in inside]
+    if len(pieces) == 1 or min(size) >= short:
+        return pieces
+    shown = "\n".join(f"[{i}] {p['kind']} | {size[i]} words | {p['label']}"
+                      + (f"\n    text: {' '.join(inside[i].split())}" if size[i] < short else "")
+                      for i, p in enumerate(pieces))
+    said = ask(MERGE % (short, shown), MERGE_SHAPE, "merge", model, effort, calls)
+    joins = {(m["index"], m["into"]) for m in said["merges"]}
+
+    out = []
+    for i, p in enumerate(pieces):
+        if i and p["kind"] == out[-1]["kind"] and (size[i] < short and (i, "previous") in joins
+                                                   or size[i - 1] < short and (i - 1, "next") in joins):
+            headings = [q["label"] for q in (out[-1], p) if q["label"] not in ("opening", q["kind"].replace("_", " "))]
+            out[-1] = {**out[-1], "label": " / ".join(headings) or p["label"]}
+        else:
+            out.append(p)
+    return out
+
+
 def units(doc_id, text, starts):
     """The unit records of a document from where each unit starts. A unit runs to the next start, the
     first from the top of the text and the last to its end. Its id is a hash of the document's id, the
