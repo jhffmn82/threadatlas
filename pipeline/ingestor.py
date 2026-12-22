@@ -822,3 +822,37 @@ def write(doc, excluded, read, told, lost, entities, abstract, claimed, flagged,
         "unit_entities": sum(len(listed) for _, listed, _ in read), "majors": len(majors), "minors": len(entities) - len(majors),
         "facts_kept": len(by_id), "facts_flagged": len(flagged)}})
     return [{"doc_id": doc["doc_id"], **record} for record in out]
+
+
+def ingest(doc, reader, judge, calls, route, fact_words=500, chat_chars=40000, similar_enough=0.35, max_tries=5,
+           pairs_per_call=10, abstract_words=400, min_facts=4, facts_per_check=60):
+    """One document's records, start to finish. The model `reader` reads the text and checks the facts; the
+    model `judge` joins entities and writes the abstracts and the claims. A chat is read over all its turns
+    at once, its abstract is its reading's summary, and it gets no claims. In any other document the units
+    are read side by side, each on its own, and a unit with no entities gets no further call."""
+    excluded = skip(doc, doc["units"], reader, calls, route)
+    units = [u for u in doc["units"] if u["kind"] not in excluded]
+    chat = any(u["kind"] in ("user", "assistant") for u in units)
+    if chat:
+        stated, rejected, abstract = session(doc, units, chat_chars, reader, calls, route)
+        stated = [f for u in units for f in stated if f["unit_id"] == u["unit_id"]]
+        read, merged, ledger = chat_entities(units, stated, salience(stated, abstract, reader, calls, route))
+        told, claimed, candidates = [], {}, []
+        lost = [{"stage": "facts", **x} for x in rejected]
+    else:
+        def one(unit):
+            listed, dropped = entities(doc, unit, reader, calls, route)
+            stated, rejected, summary, its = [], [], None, []
+            if listed:
+                stated, rejected = facts(doc, unit, listed, fact_words, reader, calls, route)
+                summary, its = cells(doc, unit, listed, reader, calls, route)
+            return (unit, listed, stated), (unit, summary, its), [
+                {"stage": stage, "unit_id": unit["unit_id"], **x} for stage, left in (("facts", rejected), ("entities", dropped)) for x in left]
+
+        readings = run_all(one, units)
+        read, told, lost = [r for r, _, _ in readings], [t for _, t, _ in readings], [x for _, _, left in readings for x in left]
+        merged, ledger, candidates = reconcile(read, similar_enough, max_tries, pairs_per_call, judge, calls, route)
+        abstract, merged = abstracts(read, told, merged, abstract_words, judge, calls, route)
+        claimed = claims(read, merged, min_facts, judge, calls, route)
+    flagged, reworded, dropped = verify(read, merged, claimed, chat, facts_per_check, reader, calls, route)
+    return write(doc, excluded, read, told, lost, merged, abstract, claimed, flagged, reworded, dropped, ledger, candidates, chat)
