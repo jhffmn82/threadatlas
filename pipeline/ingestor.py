@@ -371,7 +371,6 @@ JUDGE_SHAPE = {"type": "object", "required": ["verdicts"], "properties": {"verdi
     "type": "object", "required": ["pair", "verdict"], "properties": {
         "pair": {"type": ["integer", "string"]}, "verdict": {"type": "string", "enum": ["same", "different"]},
         "reason": {"type": "string"}}}}}}
-ROUTES = ["shared_name", "shared_word"]
 
 
 def alike(a, b):
@@ -403,15 +402,14 @@ def dossier(members):
 
 
 def reconcile(read, similar_enough, max_tries, pairs_per_call, model, calls, route):
-    """(entities, ledger, candidates): a document's entities, joined from its units' entities. `read` is
+    """(entities, ledger): a document's entities, joined from its units' entities. `read` is
     each unit with the entities and the facts read from it. Named entities with one name and one kind
     are joined with no judge. After that a pair is offered to the judge when one side is major and the
     name of one is the other's name or surface form, or the two names share a word and their embeddings
     are `similar_enough`. What an entity is said to be never offers a pair. Pairs go strongest first,
     each group in one pair a round, `pairs_per_call` to a call, and a unit entity in at most `max_tries`
     of them. `same` joins two groups; any other answer keeps them apart for good. Two groups that hold
-    entities of one unit are never joined. The ledger has a row for each decision, the candidates a row
-    for each pair offered."""
+    entities of one unit are never joined. The ledger has a row for each decision."""
     locals_ = []
     for unit, listed, stated in read:
         for e in listed:
@@ -427,7 +425,7 @@ def reconcile(read, similar_enough, max_tries, pairs_per_call, model, calls, rou
     vectors = embed([f"{l['name']} ({l['kind']}): " + "; ".join(l["facts"][:10]) for l in locals_])
     sims = vectors @ vectors.T
     parent = list(range(len(locals_)))
-    ledger, candidates, ruled_apart = [], [], set()
+    ledger, ruled_apart = [], set()
 
     def root(i):
         while parent[i] != i:
@@ -458,9 +456,8 @@ def reconcile(read, similar_enough, max_tries, pairs_per_call, model, calls, rou
                 parent[root(l["id"])] = root(first["id"])
                 row(first["id"], l["id"], "same", "same_name", f"both named {l['name']!r}, both {l['kind']}")
 
-    tried, rounds = [0] * len(locals_), 0
+    tried = [0] * len(locals_)
     while True:
-        rounds += 1
         members, scored = groups(), []
         for a in locals_:
             if tried[a["id"]] >= max_tries:
@@ -470,9 +467,9 @@ def reconcile(read, similar_enough, max_tries, pairs_per_call, model, calls, rou
                 if tried[b["id"]] >= max_tries or ra == rb or not (a["major"] or b["major"]):
                     continue
                 if alike(a, b):
-                    reason, cosine = "shared_name", 1.0
+                    order, cosine = 0, 1.0
                 elif name_words(a["name"]) & name_words(b["name"]):
-                    reason, cosine = "shared_word", float(sims[a["id"], b["id"]])
+                    order, cosine = 1, float(sims[a["id"], b["id"]])
                 else:
                     continue
                 if cosine < similar_enough or anchored(a, b) or anchored(b, a):
@@ -481,17 +478,15 @@ def reconcile(read, similar_enough, max_tries, pairs_per_call, model, calls, rou
                 if {x["ui"] for x in members[ra]} & {y["ui"] for y in members[rb]} or any(
                         frozenset((x["id"], y["id"])) in ruled_apart for x in members[ra] for y in members[rb]):
                     continue
-                scored.append((ROUTES.index(reason), cosine, b["id"], a["id"], reason))
+                scored.append((order, cosine, b["id"], a["id"]))
         taken, queue = set(), []
-        for _, cosine, i, j, reason in sorted(scored, key=lambda s: (s[0], -s[1])):
+        for _, _, i, j in sorted(scored, key=lambda s: (s[0], -s[1])):
             ra, rb = root(i), root(j)
             if ra not in taken and rb not in taken:
                 taken.update((ra, rb))
                 queue.append((ra, rb))
                 tried[i] += 1
                 tried[j] += 1
-                candidates.append({"a": locals_[i]["name"], "a_unit": locals_[i]["ui"], "b": locals_[j]["name"], "b_unit": locals_[j]["ui"],
-                                   "round": rounds, "reason": reason, "cosine": round(cosine, 3)})
         if not queue:
             break
         for k in range(0, len(queue), pairs_per_call):
@@ -521,7 +516,7 @@ PAIRS
                     ruled_apart.add(frozenset((a, b)))
                 row(a, b, verdict, "judged", reason)
 
-    return joined(groups().values()), ledger, candidates
+    return joined(groups().values()), ledger
 
 
 ABSTRACT_SHAPE = {"type": "object", "required": ["summary"], "properties": {"summary": {"type": "string"}}}
@@ -751,11 +746,11 @@ STATEMENTS:
     return flagged, reworded, dropped
 
 
-def write(doc, excluded, read, told, lost, entities, abstract, claimed, flagged, reworded, dropped, ledger, candidates, chat):
+def write(doc, excluded, read, told, lost, entities, abstract, claimed, flagged, reworded, dropped, ledger, chat):
     """The document's records, in order, each with the document's id: a node for the document and for each
     major entity, with the entity's surface forms and the units it appears in; each unit's summary and each
-    major's cells; the claims; the abstracts; the ledger and the candidates; the document's own facts, which
-    have no quote; every fact `verify` did not drop, in its wording after `verify` and filed by that wording;
+    major's cells; the claims; the abstracts; the ledger; the document's own facts, which have
+    no quote; every fact `verify` did not drop, in its wording after `verify` and filed by that wording;
     a row for each fact `verify` dropped and for each entity and fact the readings left out (`lost`); and a
     completion record with the kinds `skip` left out and the counts no other record gives."""
     tag = doc["doc_id"][:8]
@@ -782,7 +777,7 @@ def write(doc, excluded, read, told, lost, entities, abstract, claimed, flagged,
              "from_facts": c["facts"]} for nid, e in majors if e["index"] in claimed for c in claimed[e["index"]]["claims"]]
     out += [{"record": "abstract", "node_id": nid, "text": text}
             for nid, text in [(doc_node, abstract)] + [(nid, e["abstract"]) for nid, e in majors] if text]
-    out += [{"record": "ledger", **row} for row in ledger] + [{"record": "candidate", **row} for row in candidates]
+    out += [{"record": "ledger", **row} for row in ledger]
 
     dates = [flag for flag in doc["flags"] if flag.startswith("date:")]
     own = [("has_title", doc["title"]), ("has_author", doc["author"]), ("has_date", doc["occurred_at"]),
@@ -837,7 +832,7 @@ def ingest(doc, reader, judge, calls, route, fact_words=500, chat_chars=40000, s
         stated, rejected, abstract = session(doc, units, chat_chars, reader, calls, route)
         stated = [f for u in units for f in stated if f["unit_id"] == u["unit_id"]]
         read, merged, ledger = chat_entities(units, stated, salience(stated, abstract, reader, calls, route))
-        told, claimed, candidates = [], {}, []
+        told, claimed = [], {}
         lost = [{"stage": "facts", **x} for x in rejected]
     else:
         def one(unit):
@@ -851,8 +846,8 @@ def ingest(doc, reader, judge, calls, route, fact_words=500, chat_chars=40000, s
 
         readings = run_all(one, units)
         read, told, lost = [r for r, _, _ in readings], [t for _, t, _ in readings], [x for _, _, left in readings for x in left]
-        merged, ledger, candidates = reconcile(read, similar_enough, max_tries, pairs_per_call, judge, calls, route)
+        merged, ledger = reconcile(read, similar_enough, max_tries, pairs_per_call, judge, calls, route)
         abstract, merged = abstracts(read, told, merged, abstract_words, judge, calls, route)
         claimed = claims(read, merged, min_facts, judge, calls, route)
     flagged, reworded, dropped = verify(read, merged, claimed, chat, facts_per_check, reader, calls, route)
-    return write(doc, excluded, read, told, lost, merged, abstract, claimed, flagged, reworded, dropped, ledger, candidates, chat)
+    return write(doc, excluded, read, told, lost, merged, abstract, claimed, flagged, reworded, dropped, ledger, chat)
