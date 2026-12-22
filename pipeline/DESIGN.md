@@ -48,13 +48,14 @@ Extractor, in `extractor.py`:
 
 1. `load`: a file to its text, one loader per file format. A chat comes with its units, one a turn.
 2. `number`: number the lines the model will point at, or the sentences of a text with almost no line breaks.
-3. `outline`: one call for the whole document. The model names the source class, title, author, date, regions
+3. `locate`: the line a pointer names, checked by its copied words, and the place where they begin.
+4. `outline`: one call for the whole document. The model names the source class, title, author, date, regions
    and pieces, each by a numbered line and its copied words, and code checks every pointer.
-4. `split`: code cuts a piece over 4,000 words into near-even parts at natural breaks.
-5. `merge`: the model joins a piece under 100 words to the piece before or after it.
-6. `group`: the model groups consecutive pieces into units under 4,000 words, each of one kind.
-7. `units`: where each unit starts to unit records that cover the text.
-8. `write`: `documents.jsonl` and `units.jsonl`.
+5. `split`: code cuts a piece over 4,000 words into near-even parts at natural breaks.
+6. `merge`: the model joins a piece under 100 words to the piece before or after it.
+7. `group`: the model groups consecutive pieces into units under 4,000 words, each of one kind.
+8. `units`: where each unit starts to unit records that cover the text.
+9. `write`: `documents.jsonl` and `units.jsonl`.
 
 Where it differs from V1:
 
