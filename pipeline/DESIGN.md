@@ -58,6 +58,7 @@ Extractor, in `extractor.py`:
 7. `group`: the model groups consecutive pieces into units under 4,000 words, each of one kind.
 8. `units`: where each unit starts to unit records that cover the text.
 9. `write`: the document's record and a record for each of its units.
+10. `extract`: the blocks run over every file in a folder, six at a time, to `documents.jsonl` and `units.jsonl`.
 
 Where it differs from V1:
 
