@@ -67,6 +67,8 @@ Where it differs from V1:
 - The outline does not ask for a contents count, a separate publication or a list of works.
 - A unit may start inside a numbered line, at its copied words.
 - A joined piece keeps every heading in it, and a join has no size limit.
+- The `group` prompt drops V1's "a unit is all body, or all notes, or all appendix", which made the model group a
+  paper's whole body.
 - A sentence ends at a stop, any punctuation after it, then white space; V1 ended it at the stop.
 - A file that only looks like JSON is read as text, and a chat with no session id stops the run.
 
