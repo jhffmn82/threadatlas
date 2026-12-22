@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pymupdf
 
-from shared import ask, cut, sentences
+from shared import ask, cut, run_all, sentences, write_records
 
 
 def chat_turns(obj):
@@ -311,3 +311,20 @@ def write(doc, source_uri, starts):
              "author": doc.get("author"), "source_class": doc["source_class"], "text": doc["text"],
              "occurred_at": min(dates, default=None), "flags": doc["flags"]},
             *({"record": "unit", **u} for u in its)]
+
+
+def extract(root, out, model, effort, calls, width=6):
+    """Every file under the folder `root` to `documents.jsonl` and `units.jsonl` in the folder `out`, in the order of
+    their paths, `width` files at a time. A chat with no turns is left out."""
+    def one(path):
+        doc = load(path)
+        starts = doc["units"]
+        if starts is None:
+            doc = outline(doc, model, effort, calls)
+            starts = split(doc["text"], doc["pieces"])
+            starts = merge(doc["text"], starts, model, effort, calls)
+            starts = group(doc["text"], starts, model, effort, calls)
+        return write(doc, path.relative_to(root).as_posix(), starts) if starts else []
+
+    files = sorted(path for path in Path(root).rglob("*") if path.is_file())
+    write_records(out, [row for rows in run_all(one, files, width) for row in rows])
