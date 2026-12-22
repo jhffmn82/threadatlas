@@ -1,7 +1,7 @@
 """The blocks every stage uses."""
 import re
 
-SENTENCE = re.compile(r"\S.*?(?:[.!?][^\w\s]*(?=\s)|(?=\s*\Z))", re.S)
+SENTENCE = re.compile(r"\S.*?(?:[.!?](?:[^\w\s]|_)*(?=\s)|(?=\s*\Z))", re.S)
 
 
 def sentences(text):
