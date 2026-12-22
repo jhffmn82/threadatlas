@@ -83,50 +83,34 @@ def number(text):
     return lines
 
 
-def norm(text):
-    return " ".join(text.split()).casefold()
-
-
-def names(line, copy, loose=False):
-    """Whether a copy names a line: it is the line, the line's first eight words, or a run of five or more words
-    inside it. A loose copy may be any part of the line."""
-    if copy in (line, " ".join(line.split()[:8])) or loose and copy in line:
-        return True
-    w, l = re.findall(r"[^\W_]+", copy), re.findall(r"[^\W_]+", line)
-    return len(w) >= 5 and any(l[i:i + len(w)] == w for i in range(len(l) - len(w) + 1))
+def words(text):
+    """The words of a text in lower case, without its marks; the marks of a text that has no words."""
+    return re.findall(r"[^\W_]+", text.casefold()) or text.split()
 
 
 def locate(pointer, text, spans, loose=False, window=5):
-    """Where a pointer, a line's number and the words copied from it, points: the number of the line the copy
-    names and the place in the text where the copied words begin. The copy is looked for at the line numbered,
-    then at the nearest of the lines within `window`, then as the one line of the text it names, then as the one
-    place where a copy that runs over lines is found. None when it is at none of them."""
-    line = lambda j, n=1: norm(" ".join(text[s:e] for s, e in spans[j:j + n]))
-    given = norm(pointer["text"])
-    bare = re.sub(r"\s*(\.\.\.|…)$", "", re.sub(r"^\[\d+\]\s*", "", given))       # without "[n]" and a closing "..."
-    copies = [c for c in (given, bare) if c]
+    """Where a pointer, a line's number and the first eight words copied from a place in it, points: the number of
+    the line and the place where the words begin. Words name a line when they are its first eight or its end, or
+    when five or more in a row begin in it and run on into the next two. The line is the nearest to the number,
+    within `window`, that the words name, else the one line of the text they name. Near the number the words may
+    also begin with the whole of a short line, and loose ones may be fewer than five. None when there is no line."""
+    copy = words(re.sub(rf"^\s*\[{pointer['index']}\]", "", pointer["text"]))[:8]      # without the listing's "[n]"
 
-    def at(j):
-        return any(names(line(j), c, loose) or c == line(j, 2)
-                   or len(c.split()) >= 5 and 0 <= line(j, 3).find(c) < len(line(j)) for c in copies)
+    def named(j, near):
+        line, *after = [words(text[s:e]) for s, e in spans[j:j + 3]]
+        run = sum(after, line)
+        return copy in (line[:8], line[-len(copy):]) or near and copy[:len(line)] == line or (
+            len(copy) >= 5 or near and loose) and any(run[i:i + len(copy)] == copy for i in range(len(line)))
 
+    if not copy:
+        return None
     near = [j for d in range(window + 1) for j in (pointer["index"] - d, pointer["index"] + d) if 0 <= j < len(spans)]
-    found = next((j for j in near if at(j)), None)
-    if found is None:
-        hits = [j for j in range(len(spans)) if any(names(line(j), c) for c in copies)]
-        for c in copies:
-            if len(hits) != 1 and len(c.split()) >= 5:
-                places = re.finditer(r"\s+".join(map(re.escape, c.split()[:12])), text, re.I)
-                hits = [max(j for j, (s, _) in enumerate(spans) if s <= m.start()) for m in places]
-        if len(hits) != 1:
-            return None
-        found = hits[0]
-    start, end = spans[found]
-    for c in copies:
-        m = re.compile(r"(?<!\S)" + r"\s+".join(map(re.escape, c.split()[:8])), re.I).search(text, start)
-        if m and m.start() < end and text[start:m.start()].strip():      # words come before the copy in its line
-            return found, m.start()
-    return found, start
+    found = [j for j in near if named(j, True)][:1] or [j for j in range(len(spans)) if named(j, False)]
+    if len(found) != 1:
+        return None
+    start, end = spans[found[0]]
+    at = re.compile(r"(?:[^\w\s]|_)*(?<![^\W_])" + r"[\W_]+".join(map(re.escape, copy)), re.I).search(text, start)
+    return found[0], at.start() if at and at.start() < end else start
 
 
 def split(text, pieces, cap=4000):
