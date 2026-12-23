@@ -412,8 +412,9 @@ def reconcile(read, similar_enough, max_tries, pairs_per_call, model, calls, rou
     name of one is the other's name or surface form, or the two names share a word and their embeddings
     are `similar_enough`. What an entity is said to be never offers a pair. Pairs go strongest first,
     each group in one pair a round, `pairs_per_call` to a call, and a unit entity in at most `max_tries`
-    of them. `same` joins two groups; any other answer keeps them apart for good. Two groups that hold
-    entities of one unit are never joined. The ledger has a row for each decision."""
+    of them. `same` joins two groups; any other answer keeps them apart until the last look, and so does
+    holding entities of one unit. The last look asks once about each two major groups that share a name and
+    were not judged as they now stand. The ledger has a row for each decision."""
     locals_ = []
     for unit, listed, stated in read:
         for e in listed:
@@ -429,7 +430,7 @@ def reconcile(read, similar_enough, max_tries, pairs_per_call, model, calls, rou
     vectors = embed([f"{l['name']} ({l['kind']}): " + "; ".join(l["facts"][:10]) for l in locals_])
     sims = vectors @ vectors.T
     parent = list(range(len(locals_)))
-    ledger, ruled_apart = [], set()
+    ledger, ruled_apart = [], {}
 
     def root(i):
         while parent[i] != i:
@@ -446,6 +447,30 @@ def reconcile(read, similar_enough, max_tries, pairs_per_call, model, calls, rou
     def row(a, b, verdict, how, evidence):
         ledger.append({"a": locals_[a]["name"], "a_unit": locals_[a]["ui"], "b": locals_[b]["name"], "b_unit": locals_[b]["ui"],
                        "verdict": verdict, "how": how, "evidence": evidence})
+
+    def settle(queue, members, how):
+        """Puts pairs of groups to the judge, joins those it calls the same, and logs every answer. A pair kept
+        apart is held in `ruled_apart` with the size the two groups had."""
+        def verdicts(batch):
+            """The judge's answers on one call's pairs: {place in the batch: (verdict, reason)}."""
+            pairs = "\n\n".join(f"PAIR {n}\n\nA\n{dossier(members[a])}\n\nB\n{dossier(members[b])}" for n, (a, b) in enumerate(batch, 1))
+            reply = ask(f"""Below are PAIRS of entities read from different units of one document, each with a dossier. For each pair, decide whether the two are the same individual thing. Weigh what each is called, what it is said to be, its facts, the text around one mention of it and, above all, who and what it relates to. Kinds are per-unit guesses and often differ for the same thing.
+
+Return JSON {{"verdicts": [{{"pair": n, "verdict": "same" | "different", "reason": "one sentence"}}]}}
+
+{pairs}""",
+                        JUDGE_SHAPE, "judge", model, "medium", calls, route)
+            return {n - 1: (v["verdict"], v.get("reason", "")) for v in reply["verdicts"] for n in numbered([v["pair"]], len(batch))}
+
+        batches = [queue[k:k + pairs_per_call] for k in range(0, len(queue), pairs_per_call)]
+        for batch, answers in zip(batches, run_all(verdicts, batches)):
+            for n, (a, b) in enumerate(batch):
+                verdict, reason = answers.get(n, ("unsure", "no verdict returned"))
+                if verdict == "same":
+                    parent[root(b)] = root(a)
+                else:
+                    ruled_apart[frozenset((a, b))] = len(members[a]) + len(members[b])
+                row(a, b, verdict, how, reason)
 
     first_named = {}
     for l in locals_:
@@ -493,27 +518,13 @@ def reconcile(read, similar_enough, max_tries, pairs_per_call, model, calls, rou
                 tried[j] += 1
         if not queue:
             break
-        def verdicts(batch):
-            """The judge's answers on one call's pairs: {place in the batch: (verdict, reason)}."""
-            pairs = "\n\n".join(f"PAIR {n}\n\nA\n{dossier(members[a])}\n\nB\n{dossier(members[b])}" for n, (a, b) in enumerate(batch, 1))
-            reply = ask(f"""Below are PAIRS of entities read from different units of one document, each with a dossier. For each pair, decide whether the two are the same individual thing. Weigh what each is called, what it is said to be, its facts, the text around one mention of it and, above all, who and what it relates to. Kinds are per-unit guesses and often differ for the same thing.
+        settle(queue, members, "judged")
 
-Return JSON {{"verdicts": [{{"pair": n, "verdict": "same" | "different", "reason": "one sentence"}}]}}
-
-{pairs}""",
-                        JUDGE_SHAPE, "judge", model, "medium", calls, route)
-            return {n - 1: (v["verdict"], v.get("reason", "")) for v in reply["verdicts"] for n in numbered([v["pair"]], len(batch))}
-
-        batches = [queue[k:k + pairs_per_call] for k in range(0, len(queue), pairs_per_call)]
-        for batch, answers in zip(batches, run_all(verdicts, batches)):
-            for n, (a, b) in enumerate(batch):
-                verdict, reason = answers.get(n, ("unsure", "no verdict returned"))
-                if verdict == "same":
-                    parent[b] = a
-                else:
-                    ruled_apart.add(frozenset((a, b)))
-                row(a, b, verdict, "judged", reason)
-
+    members = groups()
+    major = [r for r, its in members.items() if any(l["major"] for l in its)]
+    settle([(a, b) for n, a in enumerate(major) for b in major[n + 1:]
+            if ruled_apart.get(frozenset((a, b))) != len(members[a]) + len(members[b])
+            and any(alike(x, y) for x in members[a] for y in members[b])], members, "last look")
     return joined(groups().values()), ledger
 
 
