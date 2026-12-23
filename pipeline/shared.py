@@ -1,6 +1,7 @@
 """The blocks every stage uses."""
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -13,6 +14,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy
+import requests
 
 TYPES = {"object": dict, "array": list, "string": str, "integer": int, "number": (int, float)}
 SLOTS = threading.Semaphore(16)     # the Codex calls that run at once
@@ -50,8 +52,9 @@ def check_schema(value, schema, path="$"):
             check_schema(item, schema["items"], f"{path}[{i}]")
 
 
-def codex(prompt, model, effort, limit):
-    """The model's reply to a prompt, through the Codex command line on a ChatGPT subscription."""
+def codex(prompt, model, effort, limit=180):
+    """The model's reply to a prompt, through the Codex command line on a ChatGPT subscription, and None, for it is
+    not paid by the token."""
     with tempfile.TemporaryDirectory() as folder:
         reply = Path(folder) / "reply"
         with SLOTS:
@@ -61,26 +64,52 @@ def codex(prompt, model, effort, limit):
                                   input=prompt, encoding="utf-8", capture_output=True, timeout=limit)
         if done.returncode:
             raise RuntimeError(done.stderr[-2000:])
-        return reply.read_text(encoding="utf-8")
+        return reply.read_text(encoding="utf-8"), None
 
 
-def ask(prompt, shape, stage, model, effort, calls, route=codex, limit=900):
-    """The reply to a prompt as a dict that fits `shape`. A reply that misses the shape is asked for once more
-    with the error, and a second miss stops the run. A reply that fits is kept in `calls`, where a rerun reads
-    it back."""
+def openai(prompt, model, effort, limit=600):
+    """The model's reply to a prompt, through the OpenAI API with the key in OPENAI_API_KEY, and what is paid for: the
+    tier that served it, the tokens in and the tokens out. The tier is Flex, at half price, or the standard one when
+    Flex has no room."""
+    for tier in ("flex", "default"):
+        got = requests.post("https://api.openai.com/v1/chat/completions", timeout=limit,
+                            headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
+                            json={"model": model, "reasoning_effort": effort, "service_tier": tier,
+                                  "response_format": {"type": "json_object"},
+                                  "messages": [{"role": "user", "content": prompt}]})
+        if got.status_code != 429 or "flex_unavailable" not in got.text:
+            break
+    if got.status_code != 200:
+        raise RuntimeError(f"OpenAI {got.status_code}: {got.text}")
+    said = got.json()
+    return said["choices"][0]["message"]["content"], (
+        said["service_tier"], said["usage"]["prompt_tokens"], said["usage"]["completion_tokens"])
+
+
+def ask(prompt, shape, stage, model, effort, calls, route=codex):
+    """The reply to a prompt as a dict that fits `shape`. A call that outlasts its route's limit is made once more, and
+    a reply that misses the shape is asked for once more with the error; a second miss stops the run. A reply that
+    fits is kept in `calls`, where a rerun reads it back, and so are the tokens of every paid reply."""
     key = hashlib.sha256(json.dumps([model, effort, prompt]).encode()).hexdigest()
-    with closing(sqlite3.connect(calls, timeout=limit)) as db:
+    with closing(sqlite3.connect(calls, timeout=900)) as db:
         db.execute("create table if not exists call (key primary key, stage, model, effort, prompt, reply)")
+        db.execute("create table if not exists paid (key, stage, model, tier, tokens_in, tokens_out)")
         kept = db.execute("select reply from call where key = ?", (key,)).fetchone()
         if kept:
             return json.loads(kept[0])
         sent = prompt
         for last in (False, True):
-            text = route(sent, model, effort, limit)
             try:
+                text, paid = route(sent, model, effort)
+                if paid:
+                    with db:
+                        db.execute("insert into paid values (?, ?, ?, ?, ?, ?)", (key, stage, model, *paid))
                 reply = json.loads(text)
                 check_schema(reply, shape)
                 break
+            except (subprocess.TimeoutExpired, requests.Timeout):
+                if last:
+                    raise
             except ValueError as error:
                 if last:
                     raise
