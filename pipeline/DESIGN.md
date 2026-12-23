@@ -191,6 +191,9 @@ Codex subscription.
 A run that stops is carried on by the same command, from the replies kept in `calls`. Stores that share a `calls` file
 ask for a reply once.
 
+`books.ps1` runs it as a Windows task that comes back after a failure or a restart of the PC, until the store is made or
+`run.py` has failed three times in a row.
+
 ## Code rules
 
 - One commit a block.
