@@ -68,14 +68,15 @@ def codex(prompt, model, effort, limit=180):
         return reply.read_text(encoding="utf-8"), None
 
 
-def openai(prompt, model, effort, limit=600):
+def openai(prompt, model, effort, limit=600, tiers=("flex", "default")):
     """The model's reply to a prompt, through the OpenAI API with the key in OPENAI_API_KEY, and what is paid for: the
     tier that served it, the tokens in and the tokens out. The tier is Flex, at half price, or the standard one when
-    Flex has no room."""
-    for tier in ("flex", "default"):
+    Flex has no room. A model with no `effort` to set is asked at temperature 0."""
+    for tier in tiers:
         got = requests.post("https://api.openai.com/v1/chat/completions", timeout=limit,
                             headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
-                            json={"model": model, "reasoning_effort": effort, "service_tier": tier,
+                            json={"model": model, "service_tier": tier,
+                                  **({"reasoning_effort": effort} if effort else {"temperature": 0}),
                                   "response_format": {"type": "json_object"},
                                   "messages": [{"role": "user", "content": prompt}]})
         if got.status_code != 429 or "flex_unavailable" not in got.text:
