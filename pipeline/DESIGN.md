@@ -68,6 +68,7 @@ Where it differs from V1:
 - A long text is outlined in parts; V1 sent it whole. An outline is asked again only when one piece holds most of
   a part.
 - A document has the one date its own page states; V1 also looked dates up on the web.
+- A date typed in the wrong form, such as `830~` or `~0100`, is put right; V1 dropped it.
 - The outline does not ask for a contents count or a separate publication.
 - A label is at most 80 characters.
 - A unit may start inside a numbered line, at its copied words.
