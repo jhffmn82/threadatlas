@@ -1,4 +1,5 @@
 """A folder of documents to a store, on the Codex subscription."""
+import argparse
 import collections
 import json
 import subprocess
@@ -9,7 +10,7 @@ from pathlib import Path
 from extractor import extract
 from ingestor import ingest
 from merge import merge
-from shared import read_records, write_records
+from shared import codex, read_records, write_records
 
 
 def weekly():
@@ -65,3 +66,14 @@ def build(root, out, reader, judge, calls, route):
     write_records(ingested, rows())
     print(time.ctime(), "merge", flush=True)
     merge(extracted, ingested, store, judge, reader, calls, route)
+
+
+if __name__ == "__main__":
+    command = argparse.ArgumentParser(description=__doc__)
+    command.add_argument("root", help="the folder of documents")
+    command.add_argument("out", help="the folder for the store and the records it is made from")
+    command.add_argument("calls", help="the file that keeps every reply; several stores can share one")
+    command.add_argument("--most", type=int, default=95, help="the percent of the week's Codex limit at which it waits")
+    given = command.parse_args()
+    build(given.root, given.out, "gpt-5.6-luna", "gpt-5.6-terra", given.calls, paced(codex, given.most))
+    print(time.ctime(), "done", flush=True)
