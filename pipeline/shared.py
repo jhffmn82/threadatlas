@@ -163,13 +163,14 @@ def cut(text, cap):
 
 QUOTE_MARKS = str.maketrans("‘’“”", "''\"\"")
 HYPHENS = "-‐‑‒–—−\u00ad"
-PIECE = re.compile(rf"(?<=[^\W\d_])-\r?\n(?=[^\W\d_])|([{HYPHENS}]*\s[{HYPHENS}\s]*)|[{HYPHENS}]+|(.)")
+PIECE = re.compile(rf"(?<=[^\W\d_])-\r?\n(?=[^\W\d_])|([{HYPHENS}]*\s[{HYPHENS}\s]*|--+|—)|[{HYPHENS}]+|_+|(.)")
 
 
 @lru_cache(maxsize=128)
 def plain(text):
-    """A text in lower case with single spaces, straight quote marks and no hyphens, and where in `text` each of
-    its characters is. A word broken at a hyphen by a line end is whole again."""
+    """A text in lower case with single spaces, straight quote marks and no hyphens or underscores, and where in `text`
+    each of its characters is. A dash, `--` or `—`, is a space, and a word broken at a hyphen by a line end is whole
+    again."""
     out = [(c, m.start()) for m in PIECE.finditer(text.translate(QUOTE_MARKS))
            for c in (" " if m[1] else unicodedata.normalize("NFKC", m[2] or "").casefold())]
     return "".join(c for c, _ in out), [at for _, at in out]
