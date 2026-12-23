@@ -175,6 +175,17 @@ Where it differs from V1:
 - The settings V1 used only for side comparisons are gone: a similarity floor, date order, passage width and searching
   by one list alone.
 
+Harness, in `run.py`: `python pipeline/run.py <documents> <out> <calls>` takes a folder of documents to a store on the
+Codex subscription.
+
+1. `weekly`: how much of the week's Codex limit is used and when it resets, read with no model call.
+2. `paced`: a route that holds every call once a given share of the week is used, until the limit resets.
+3. `build`: every file through `extract`, each document through `ingest` one at a time, and all of them through `merge`
+   to one store.
+
+A run that stops is carried on by the same command, from the replies kept in `calls`. Stores that share a `calls` file
+ask for a reply once.
+
 ## Code rules
 
 - One commit a block.
