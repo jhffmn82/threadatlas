@@ -11,7 +11,7 @@ from pathlib import Path
 from extractor import extract
 from ingestor import ingest
 from merge import merge
-from shared import codex, read_records, write_records
+from shared import SMALL, codex, read_records, write_records
 
 
 def weekly():
@@ -50,10 +50,11 @@ def paced(route, most):
     return call
 
 
-def build(root, out, reader, judge, calls, route):
+def build(root, out, reader, judge, calls, route, embedding=SMALL):
     """The files under the folder `root` to a store, in the folders `extracted`, `ingested` and `store` of `out`. The
     documents are ingested one at a time, in the order of their paths, and one that fails is named with its error.
-    Returned are the paths of the files that are not in; while there are any, the store is not made."""
+    Returned are the paths of the files that are not in; while there are any, the store is not made. A search of the
+    store goes by the vectors of the model `embedding`."""
     extracted, ingested, store = (Path(out, stage) for stage in ("extracted", "ingested", "store"))
     for folder in (extracted, ingested, store):
         folder.mkdir(parents=True, exist_ok=True)
@@ -75,7 +76,7 @@ def build(root, out, reader, judge, calls, route):
     write_records(ingested, rows())
     if not missing:
         print(time.ctime(), "merge", flush=True)
-        merge(extracted, ingested, store, judge, reader, calls, route)
+        merge(extracted, ingested, store, judge, reader, calls, route, embedding)
     return sorted(missing)
 
 
