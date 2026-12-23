@@ -50,9 +50,9 @@ Extractor, in `extractor.py`:
 1. `load`: a file to its text, one loader per file format. A chat comes with its units, one a turn.
 2. `number`: number the lines the model will point at, or the sentences of a text with almost no line breaks.
 3. `locate`: the line a pointer names, checked by its copied words, and the place where they begin.
-4. `outline`: the model names the source class, title, author, date, regions and pieces, each by a numbered line
-   and its copied words, and code checks every pointer. A text over 300,000 characters is read in even parts, and a
-   part where one piece holds over 60% is asked again.
+4. `outline`: the model names the source class, title, author, date, works, regions and pieces, each by a numbered
+   line and its copied words, and code checks every pointer. A text over 300,000 characters is read in even parts,
+   and a part where one piece holds over 60% is asked again.
 5. `split`: code cuts a piece over 4,000 words into near-even parts at natural breaks.
 6. `merge`: the model joins a piece under 100 words to the piece before or after it.
 7. `group`: the model groups consecutive pieces into units under 4,000 words, each of one kind.
@@ -66,7 +66,8 @@ Where it differs from V1:
 - A long text is outlined in parts; V1 sent it whole. An outline is asked again only when one piece holds most of
   a part.
 - A document has the one date its own page states; V1 also looked dates up on the web.
-- The outline does not ask for a contents count, a separate publication or a list of works.
+- The outline does not ask for a contents count or a separate publication.
+- A label is at most 80 characters.
 - A unit may start inside a numbered line, at its copied words.
 - A joined piece keeps every heading in it, and a join has no size limit.
 - The `group` prompt drops V1's "a unit is all body, or all notes, or all appendix", which made the model group a
