@@ -157,7 +157,10 @@ MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", 
 
 def stated_date(value, line):
     """A date the model read from a line, kept when its first year is on that line, and its month and day kept
-    only when the line names the month. None when the year is not there."""
+    only when the line names the month. A year is filled out to four digits, a "~" is put after it, and a "~"
+    between two years makes a range. None when the year is not there."""
+    value = re.sub(r"(?<=\d)~(?=-?\d)", "/", value)
+    value = re.sub(r"(~?)(-?)(\d+)([-\d]*)(~?)", lambda m: f"{m[2]}{m[3]:0>4}{m[4]}{m[1] or m[5]}", value)
     m = re.fullmatch(r"(-?\d{4})(?:-(0[1-9]|1[0-2])(?:-\d\d)?)?~?(?:/-?\d{4}(?:-\d\d(?:-\d\d)?)?~?)?", value)
     if not m:
         return None
