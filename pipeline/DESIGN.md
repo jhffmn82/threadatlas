@@ -183,8 +183,9 @@ Codex subscription.
 
 1. `weekly`: how much of the week's Codex limit is used and when it resets, read with no model call.
 2. `paced`: a route that holds every call once a given share of the week is used, until the limit resets.
-3. `build`: every file through `extract`, each document through `ingest` one at a time, and all of them through `merge`
-   to one store.
+3. `build`: every file through `extract`, each document through `ingest` one at a time, and, once every file is in, all
+   of them through `merge` to one store. A file that fails is named, the others go on, and the same command tries it
+   again.
 
 A run that stops is carried on by the same command, from the replies kept in `calls`. Stores that share a `calls` file
 ask for a reply once.
