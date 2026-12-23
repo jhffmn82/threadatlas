@@ -101,7 +101,7 @@ Where it differs from V1:
 - The judge also sees about 40 words of the text around each entity, and each pair's two dossiers stand together;
   V1 showed no text and listed the pairs by number.
 - After the rounds, the judge gets one last look at each two major entities that share a name and that it hasn't
-  judged as they stand, even when one unit lists both; V1 never asked again.
+  judged as they stand, even when one unit lists both; V1 never asked again about a pair it had called different.
 - A node keeps every name its entity had; V1 kept twelve.
 - An abstract is at most 400 words; V1 also held it to half the length of its records.
 - There are no attributes, contradictions or candidate records.
