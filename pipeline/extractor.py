@@ -167,29 +167,49 @@ def stated_date(value, line):
     return value
 
 
-def outline(doc, model, effort, calls, route=codex, room=1_048_576):
+def outline(doc, model, effort, calls, route=codex, room=300_000, again="medium"):
     """The document with its source class, title, author and date, and its pieces in order, which cover the text.
-    A piece starts where each region and each piece the model points at begins. It has its heading's line as its
-    label, the kind of the region it lies in, and the document's date. A pointer to no line is dropped and flagged.
-    A document whose prompt is over `room` characters, the most Codex takes, is flagged and left as one piece."""
-    text, spans = doc["text"], number(doc["text"])
-    lines = [" ".join(text[s:e].split()) for s, e in spans]
-    prompt = OUTLINE % "\n".join(f"[{i}] {line}" for i, line in enumerate(lines))
-    if len(prompt) > room:
-        return {**doc, "author": None, "flags": doc["flags"] + [f"too long: {len(prompt):,} characters for one call"],
-                "pieces": [{"start": 0, "label": "whole document", "kind": "whole", "occurred_at": None}]}
-    said = ask(prompt, OUTLINE_SHAPE, "outline", model, effort, calls, route)
+    A text over `room` characters is read in even parts, a call each, and the first part names the document. A part
+    where one piece holds over 60% is asked again at the effort `again`, and that reply stands. A piece starts where
+    each region and each piece the model points at begins. It has its heading's line as its label, the kind of the
+    region it lies in, and the document's date. A pointer to no line is dropped and flagged."""
+    text = doc["text"]
+    parts = [[] for _ in range(len(text) // room + 1)]
+    for start, end in number(text):
+        parts[start * len(parts) // len(text)].append((start, end))
 
-    about = {k: said[k] and locate(said[k], text, spans, loose=True) for k in ("title", "author", "date")}
-    regions = [locate(p, text, spans) for p in said["regions"]]
-    heads = [locate(p, text, spans) for p in said["pieces"]]
-    lost = Counter([k for k in about if said[k] and not about[k]]
-                   + ["region" for at in regions if not at] + ["piece" for at in heads if not at])
-    date = stated_date(said["date"]["value"], lines[about["date"][0]]) if about["date"] else None
+    def line(span):
+        return " ".join(text[slice(*span)].split())
 
-    regions = sorted((at[1], p["kind"]) for at, p in zip(regions, said["regions"]) if at)
+    def read(spans):
+        """A part's reply, with the place of each region and piece it points at."""
+        prompt = OUTLINE % "\n".join(f"[{i}] {line(span)}" for i, span in enumerate(spans))
+        for level in (effort, again):
+            said = ask(prompt, OUTLINE_SHAPE, "outline", model, level, calls, route)
+            regions = [locate(p, text, spans) for p in said["regions"]]
+            heads = [locate(p, text, spans) for p in said["pieces"]]
+            first, last = spans[0][0], spans[-1][1]
+            edges = sorted({first, last, *(at[1] for at in regions + heads if at)})
+            if max(b - a for a, b in zip(edges, edges[1:])) <= 0.6 * (last - first):
+                break
+        return said, regions, heads
+
+    replies = run_all(read, parts)
+    said = replies[0][0]
+    about = {k: said[k] and locate(said[k], text, parts[0], loose=True) for k in ("title", "author", "date")}
+    date = stated_date(said["date"]["value"], line(parts[0][about["date"][0]])) if about["date"] else None
+    lost = Counter(k for k in about if said[k] and not about[k])
+
+    regions, labels = [], {}
+    for spans, (reply, places, heads) in zip(parts, replies):
+        found = sorted((at[1], p["kind"]) for at, p in zip(places, reply["regions"]) if at)
+        if regions and found and found[0][1] == regions[-1][1]:     # the part goes on in the last one's region
+            found = found[1:]
+        regions += found
+        labels |= {start: line((start, spans[i][1])) for i, start in filter(None, heads)}
+        lost.update(["region" for at in places if not at] + ["piece" for at in heads if not at])
+
     regions[0] = (0, regions[0][1])
-    labels = {start: " ".join(text[start:spans[line][1]].split()) for line, start in filter(None, heads)}
     pieces = []
     for start in sorted({s for s, _ in regions} | set(labels)):
         kind = [k for s, k in regions if s <= start][-1]
@@ -313,10 +333,10 @@ def write(doc, source_uri, starts):
             *({"record": "unit", **u} for u in its)]
 
 
-def extract(root, out, model, effort, calls, width=6, route=codex, room=1_048_576):
+def extract(root, out, model, effort, calls, width=6, route=codex, room=300_000):
     """Every file under the folder `root` to `documents.jsonl` and `units.jsonl` in the folder `out`, in the order of
-    their paths, `width` files at a time. A chat with no turns is left out. Every call goes through `route`, and `room`
-    is the longest prompt in characters that it takes."""
+    their paths, `width` files at a time. A chat with no turns is left out. Every call goes through `route`, and a text
+    over `room` characters is outlined in parts."""
     def one(path):
         doc = load(path)
         starts = doc["units"]
