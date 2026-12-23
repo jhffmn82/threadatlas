@@ -1,7 +1,11 @@
 """GraphRAG-Bench: its documents to a store, its questions to answers, and its own evaluator's score."""
+import collections
 import functools
 import json
 import multiprocessing
+import os
+import subprocess
+import sys
 import tarfile
 import urllib.request
 from concurrent.futures import ProcessPoolExecutor
@@ -11,6 +15,9 @@ from retrieval import open_store, retrieve, tokenizer
 from shared import ask, openai, run_all
 
 COMMIT = "fdbab5959b18c96532580877ffe27d112bccc0ec"
+PACKAGES = ["datasets==3.3.2", "langchain==0.3.26", "langchain_core==0.3.69", "langchain_openai==0.3.28",
+            "langchain_community==0.3.27", "langchain_ollama==0.3.5", "numpy", "pydantic==2.11.7", "ragas==0.2.15",
+            "rouge_score==0.1.2", "json5", "json_repair", "sentence-transformers==6.2.0"]
 
 
 def benchmark(name, folder, root):
@@ -71,3 +78,34 @@ Answer from the records. Reply with a JSON object: {{"reasoning": "<brief reason
                 "generated_answer": str(reply["answer"]), "context": records}
 
     return run_all(one, list(zip(questions, shown)))
+
+
+def evaluator(folder):
+    """The Python that runs the benchmark's evaluator, in an environment of its own in `folder`."""
+    python = Path(folder, "env", "bin", "python")
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "virtualenv"], check=True)
+    subprocess.run([sys.executable, "-m", "virtualenv", "-q", Path(folder, "env")], check=True)
+    subprocess.run([python, "-m", "pip", "install", "-q", *PACKAGES], check=True)
+    return python
+
+
+def score(answered, folder, out, parts=8):
+    """{question type: [each question's scores]} from the benchmark's evaluator, unchanged, on `parts` parts of the
+    answers at once. A question whose call to the evaluator's model times out has no scores."""
+    python, running, types = evaluator(folder), [], collections.defaultdict(list)
+    Path(out).mkdir(exist_ok=True)
+    for part in range(parts):
+        given = Path(out, f"input-{part}.json")
+        given.write_text(json.dumps(answered[part::parts], ensure_ascii=False), encoding="utf-8")
+        with open(Path(out, f"log-{part}.txt"), "w") as log:
+            running.append(subprocess.Popen(
+                [python, "-m", "Evaluation.generation_eval", "--mode", "API", "--model", "gpt-4o-mini",
+                 "--base_url", "https://api.openai.com/v1", "--embedding_model", "BAAI/bge-large-en-v1.5",
+                 "--data_file", given, "--output_file", Path(out, f"scores-{part}.json"), "--detailed_output"],
+                cwd=Path(folder, f"GraphRAG-Benchmark-{COMMIT}"), stdout=log, stderr=subprocess.STDOUT,
+                env={**os.environ, "LLM_API_KEY": os.environ["OPENAI_API_KEY"]}))
+    for part, process in enumerate(running):
+        process.wait()
+        for kind, its in json.loads(Path(out, f"scores-{part}.json").read_text()).items():
+            types[kind] += its["detailed"]
+    return types
