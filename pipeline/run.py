@@ -1,8 +1,15 @@
 """A folder of documents to a store, on the Codex subscription."""
+import collections
 import json
 import subprocess
 import threading
 import time
+from pathlib import Path
+
+from extractor import extract
+from ingestor import ingest
+from merge import merge
+from shared import read_records, write_records
 
 
 def weekly():
@@ -37,3 +44,24 @@ def paced(route, most):
         return route(*asked)
 
     return call
+
+
+def build(root, out, reader, judge, calls, route):
+    """The files under the folder `root` to a store, in the folders `extracted`, `ingested` and `store` of `out`. The
+    documents are ingested one at a time, in the order of their paths."""
+    extracted, ingested, store = (Path(out, stage) for stage in ("extracted", "ingested", "store"))
+    for folder in (extracted, ingested, store):
+        folder.mkdir(parents=True, exist_ok=True)
+    extract(root, extracted, reader, "low", calls, route=route)
+    units = collections.defaultdict(list)
+    for unit in read_records(extracted, "unit"):
+        units[unit["doc_id"]].append(unit)
+
+    def rows():
+        for doc in read_records(extracted, "document"):
+            print(time.ctime(), doc["source_uri"], flush=True)
+            yield from ingest({**doc, "units": units[doc["doc_id"]]}, reader, judge, calls, route)
+
+    write_records(ingested, rows())
+    print(time.ctime(), "merge", flush=True)
+    merge(extracted, ingested, store, judge, reader, calls, route)
