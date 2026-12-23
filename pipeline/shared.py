@@ -243,6 +243,9 @@ def write_records(folder, rows):
 
 
 def read_records(folder, kind):
-    """The records of one type, in the order they were written."""
-    with open(Path(folder, FILES.get(kind, kind + "s") + ".jsonl"), encoding="utf-8") as file:
+    """The records of one type, in the order they were written, or none when the run wrote none."""
+    path = Path(folder, FILES.get(kind, kind + "s") + ".jsonl")
+    if not path.exists():
+        return []
+    with open(path, encoding="utf-8") as file:
         return [json.loads(line) for line in file]
