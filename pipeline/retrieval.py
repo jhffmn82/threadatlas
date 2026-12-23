@@ -26,6 +26,7 @@ def open_store(folder, extracted):
     place = {record: i for i, record in enumerate(records)}
     return {"db": db, "records": records, "place": place, "record_of_row": numpy.array([place[row] for row in rows]),
             "vectors": numpy.load(Path(folder, "threadatlas.npy")).astype(numpy.float32),
+            "embedding": db.execute("select model from vec_header").fetchone()[0],
             "texts": {d["doc_id"]: d["text"] for d in read_records(extracted, "document")},
             "bounds": {u["unit_id"]: (u["start"], u["end"]) for u in read_records(extracted, "unit")}}
 
@@ -33,7 +34,7 @@ def open_store(folder, extracted):
 def similarity(store, question):
     """Each record's similarity to the question, in the order of `records`: that of its closest vector."""
     score = numpy.full(len(store["records"]), -numpy.inf, numpy.float32)
-    numpy.maximum.at(score, store["record_of_row"], store["vectors"] @ embed([question])[0])
+    numpy.maximum.at(score, store["record_of_row"], store["vectors"] @ embed([question], store["embedding"])[0])
     return score
 
 
