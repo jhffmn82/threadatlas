@@ -219,7 +219,7 @@ def outline(doc, model, effort, calls, route=codex, room=300_000, again="medium"
     for start in sorted({s for s, _ in regions} | set(titles) | set(labels)):
         kind = [k for s, k in regions if s <= start][-1]
         label = labels.get(start) or titles.get(start) or ("opening" if kind == "body" else kind.replace("_", " "))
-        pieces.append({"start": start, "label": label[:80], "kind": kind, "occurred_at": date})
+        pieces.append({"start": start, "label": label[:80], "kind": kind, "occurred_at": date, "work": start in titles})
     return {**doc, "source_class": doc["source_class"] or said["source_class"],
             "title": said["title"]["title"] if about["title"] else None,
             "author": said["author"]["name"] if about["author"] else None, "pieces": pieces,
@@ -272,13 +272,13 @@ def merge(text, pieces, model, effort, calls, route=codex, short=100):
         if i and p["kind"] == out[-1]["kind"] and (size[i] < short and (i, "previous") in joins
                                                    or size[i - 1] < short and (i - 1, "next") in joins):
             headings = [q["label"] for q in (out[-1], p) if q["label"] not in ("opening", q["kind"].replace("_", " "))]
-            out[-1] = {**out[-1], "label": " / ".join(headings) or p["label"]}
+            out[-1] = {**out[-1], "label": " / ".join(headings) or p["label"], "work": out[-1]["work"] or p["work"]}
         else:
             out.append(p)
     return out
 
 
-GROUP = """Below is the outline of one document: its pieces in order, each with its kind, its length in words, and its heading. Group consecutive pieces into units. A unit is one piece together with the pieces that belong under it: a section with its subsections, a chapter with its scenes. Never join two peers (two chapters, two top-level sections) merely because they fit, and never join pieces of different kinds. Pieces marked (part) are the parts of one piece already split for length: they stay separate and never rejoin. A unit must stay under %d words; a single piece over that stands alone. Every piece belongs to exactly one unit, in order, with no gaps. Answer with JSON only: {"units": [{"first": n, "last": n}, ...]}, where first and last are piece numbers from the list.
+GROUP = """Below is the outline of one document: its pieces in order, each with its kind, its length in words, and its heading; a piece where a separate work begins is marked (work). Group consecutive pieces into units. A unit is one piece together with the pieces that belong under it: a section with its subsections, a chapter with its scenes. Never join two peers (two works, two chapters, two top-level sections) merely because they fit, and never join pieces of different kinds. Pieces marked (part) are the parts of one piece already split for length: they stay separate and never rejoin. A unit must stay under %d words; a single piece over that stands alone. Every piece belongs to exactly one unit, in order, with no gaps. Answer with JSON only: {"units": [{"first": n, "last": n}, ...]}, where first and last are piece numbers from the list.
 
 %s
 """
@@ -292,7 +292,7 @@ def group(text, pieces, model, effort, calls, route=codex, cap=4000):
     if len(pieces) == 1:
         return pieces
     size = [len(body.split()) for body in bodies(text, pieces)]
-    shown = "\n".join(f"[{i}] {p['kind']} | {size[i]} words | {p['label']}" for i, p in enumerate(pieces))
+    shown = "\n".join(f"[{i}] {p['kind']} | {size[i]} words | {'(work) ' * p['work']}{p['label']}" for i, p in enumerate(pieces))
     said = ask(GROUP % (cap, shown), GROUP_SHAPE, "group", model, effort, calls, route)
     firsts = {u["first"] for u in said["units"]}
 
