@@ -100,11 +100,14 @@ Where it differs from V1:
 - The judge says same or different; V1 also let it say unsure and asked again.
 - The judge also sees about 40 words of the text around each entity, and each pair's two dossiers stand together;
   V1 showed no text and listed the pairs by number.
+- After the rounds, the judge gets one last look at each two major entities that share a name and that it hasn't
+  judged as they stand, even when one unit lists both; V1 never asked again.
 - A node keeps every name its entity had; V1 kept twelve.
 - An abstract is at most 400 words; V1 also held it to half the length of its records.
 - There are no attributes, contradictions or candidate records.
 - A fact about a minor entity that points at no major one is stored on the document as `mentioned`, with its
   unit; V1 did this only in chats.
+- A fact about a thing its unit's entity list left out is kept and filed the same way; V1 dropped it.
 - `verify` records which pass dropped a fact.
 - `verify` rechecks only a fact it reworded; V1 also rechecked one the second look upheld.
 - A fact has no `valid_from`, `author`, `tier` or `rank`.
