@@ -4,6 +4,8 @@ import functools
 import json
 import multiprocessing
 import os
+import sqlite3
+import statistics
 import subprocess
 import sys
 import tarfile
@@ -109,3 +111,34 @@ def score(answered, folder, out, parts=8):
         for kind, its in json.loads(Path(out, f"scores-{part}.json").read_text()).items():
             types[kind] += its["detailed"]
     return types
+
+
+def board(types):
+    """The leaderboard's figures: {question type: {measure: (its mean x 100, how many questions have it)}}, and as
+    `average` the plain mean of the types' answer correctness."""
+    row = {}
+    for kind, its in types.items():
+        measures = collections.defaultdict(list)
+        for question in its:
+            for measure, value in question["metrics"].items():
+                if value == value:
+                    measures[measure].append(100 * value)
+        row[kind] = {measure: (round(statistics.mean(values), 2), len(values)) for measure, values in measures.items()}
+    return {**row, "average": round(statistics.mean(row[kind]["answer_correctness"][0] for kind in types), 2)}
+
+
+PRICES = {("gpt-5.6-luna", "flex"): (0.10, 0.60), ("gpt-5.6-luna", "default"): (0.20, 1.20),
+          ("gpt-5.6-terra", "flex"): (1.00, 6.00), ("gpt-5.6-terra", "default"): (2.00, 12.00),
+          ("gpt-4o-mini-2024-07-18", "default"): (0.15, 0.60)}      # $ per million tokens in, out
+
+
+def bill(calls):
+    """{stage and model: (calls, tokens in, tokens out, dollars)} of every paid reply."""
+    rows = collections.defaultdict(lambda: [0, 0, 0, 0.0])
+    for stage, model, tier, tokens_in, tokens_out in sqlite3.connect(calls).execute(
+            "select stage, model, tier, tokens_in, tokens_out from paid"):
+        price_in, price_out = PRICES[model, tier]
+        row = rows[f"{stage}, {model}"]
+        for n, more in enumerate((1, tokens_in, tokens_out, (tokens_in * price_in + tokens_out * price_out) / 1e6)):
+            row[n] += more
+    return dict(rows)
