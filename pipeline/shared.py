@@ -217,17 +217,20 @@ def find(text, quote):
     return None, None, "paraphrase" if sum(word in rest for word in words) >= 0.7 * max(1, len(words)) else "not_found"
 
 
+SMALL = "BAAI/bge-small-en-v1.5"
+
+
 @lru_cache
-def embedder():
+def embedder(model):
     from fastembed import TextEmbedding
-    return TextEmbedding("BAAI/bge-small-en-v1.5")
+    return TextEmbedding(model)
 
 
-def embed(texts):
-    """One vector of length 1 a text, 384 wide. The shortest texts go first, for a batch is padded to its longest text."""
+def embed(texts, model=SMALL):
+    """One vector of length 1 a text. The shortest texts go first, for a batch is padded to its longest text."""
     order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
-    vectors = numpy.array(list(embedder().embed([texts[i] for i in order], batch_size=16)), numpy.float32).reshape(-1, 384)
-    return vectors[numpy.argsort(order)]
+    vectors = numpy.array(list(embedder(model).embed([texts[i] for i in order], batch_size=16)), numpy.float32)
+    return vectors.reshape(-1, embedder(model).embedding_size)[numpy.argsort(order)]
 
 
 FILES = {"alias": "aliases", "ledger": "ledger"}
