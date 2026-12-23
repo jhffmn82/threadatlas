@@ -115,8 +115,8 @@ def loose_name(name):
 
 def facts(doc, unit, listed, cap, model, calls, route):
     """(kept, rejected): the facts the model states about a unit's entities, `listed`, in one call per part
-    of about `cap` words. A fact is kept when its subject is a listed entity, its object is not its subject,
-    its quote is found in the part it was read from, and the unit does not have the fact already."""
+    of about `cap` words. A fact is kept when its object is not its subject, its quote is found in the part
+    it was read from, and the unit does not have the fact already. A subject not in `listed` stays as written."""
     text = doc["text"][unit["start"]:unit["end"]]
     names = [e["name"] for e in listed]
     known = {loose_name(n): n for n in names}
@@ -146,14 +146,12 @@ MAJOR: {", ".join(e["name"] for e in listed if e["major"])}""",
         part = text[first:last]
         for f in found:
             written, obj = f["subject"].strip(), f["object"].strip()
-            subject = written if written in names else known.get(loose_name(written))
+            subject = written if written in names else known.get(loose_name(written), written)
             predicate = snake(f["predicate"]) or "related_to"
             if obj not in names and any(ch.isupper() for ch in obj):
                 obj = known.get(loose_name(obj), obj)
             start, end, how = find(part, f["quote"])
-            if subject is None:
-                why = "unlisted_subject"
-            elif norm(obj) == norm(subject):
+            if norm(obj) == norm(subject):
                 why = "self_reference"
             elif start is None:
                 why = how
@@ -550,7 +548,7 @@ RECORDS:
     facts_of, cells_of = {}, {}
     for unit, _, stated in read:
         for f in stated:
-            facts_of.setdefault(index_of[(unit["position"], f["subject"])], []).append(fact_text(f))
+            facts_of.setdefault(index_of.get((unit["position"], f["subject"])), []).append(fact_text(f))
     for unit, _, cells in told:
         for c in cells:
             cells_of.setdefault(index_of[(unit["position"], c["entity"])], []).append((unit["label"], c["text"]))
@@ -592,15 +590,15 @@ CLAIM_SHAPE = {"type": "object", "required": ["facts"], "properties": {
 
 def landed(read, entities, chat):
     """{entity index: [(fact, direction, unit label)]} for the major entities, and the same under "doc" for
-    the document. A fact lands on its subject when that is major ("forward"). A fact about a minor entity
-    lands on its object when that is a major entity ("inverse"), except in a chat; any other lands on the
-    document ("mentioned")."""
+    the document. A fact lands on its subject when that is major ("forward"). A fact about a minor entity,
+    or a thing its unit's list left out, lands on its object when that is a major entity ("inverse"), except
+    in a chat; any other lands on the document ("mentioned")."""
     index_of = {tuple(member): e["index"] for e in entities for member in e["members"]}
     out = {e["index"]: [] for e in entities if e["major"]}
     out["doc"] = []
     for unit, _, stated in read:
         for f in stated:
-            subject = index_of[(unit["position"], f["subject"])]
+            subject = index_of.get((unit["position"], f["subject"]))
             obj = index_of.get((unit["position"], f["object"])) if f["object_is_entity"] else None
             if subject in out:
                 out[subject].append((f, "forward", unit["label"]))
