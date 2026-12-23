@@ -60,6 +60,7 @@ Extractor, in `extractor.py`:
 8. `units`: where each unit starts to unit records that cover the text.
 9. `write`: the document's record and a record for each of its units.
 10. `extract`: the blocks run over every file in a folder, six at a time, to `documents.jsonl` and `units.jsonl`.
+    A file that fails is left out and named, and the others go on.
 
 Where it differs from V1:
 
@@ -75,7 +76,7 @@ Where it differs from V1:
   paper's whole body.
 - The `group` prompt says never to join two works; V1 cut a unit where the date changed, and it dated each work.
 - A sentence ends at a stop, any punctuation after it, then white space; V1 ended it at the stop.
-- A file that only looks like JSON is read as text, and a chat with no session id stops the run.
+- A file that only looks like JSON is read as text, and a chat with no session id is left out.
 
 Ingestor, in `ingestor.py`. It is V1's ingestor with facts read in windows.
 
