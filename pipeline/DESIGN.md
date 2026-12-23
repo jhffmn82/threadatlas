@@ -55,7 +55,8 @@ Extractor, in `extractor.py`:
    and a part where one piece holds over 60% is asked again.
 5. `split`: code cuts a piece over 4,000 words into near-even parts at natural breaks.
 6. `merge`: the model joins a piece under 100 words to the piece before or after it.
-7. `group`: the model groups consecutive pieces into units under 4,000 words, each of one kind.
+7. `group`: the model groups consecutive pieces into units under 4,000 words, each of one kind. It is shown where
+   each work begins.
 8. `units`: where each unit starts to unit records that cover the text.
 9. `write`: the document's record and a record for each of its units.
 10. `extract`: the blocks run over every file in a folder, six at a time, to `documents.jsonl` and `units.jsonl`.
@@ -72,6 +73,7 @@ Where it differs from V1:
 - A joined piece keeps every heading in it, and a join has no size limit.
 - The `group` prompt drops V1's "a unit is all body, or all notes, or all appendix", which made the model group a
   paper's whole body.
+- The `group` prompt says never to join two works; V1 cut a unit where the date changed, and it dated each work.
 - A sentence ends at a stop, any punctuation after it, then white space; V1 ended it at the stop.
 - A file that only looks like JSON is read as text, and a chat with no session id stops the run.
 
