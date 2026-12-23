@@ -8,6 +8,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from retrieval import open_store, retrieve, tokenizer
+from shared import ask, openai, run_all
 
 COMMIT = "fdbab5959b18c96532580877ffe27d112bccc0ec"
 
@@ -49,3 +50,24 @@ def packets(questions, out, budget=12000):
     size = budget - len(tokenizer().encode(HEADER))
     with ProcessPoolExecutor(mp_context=multiprocessing.get_context("spawn")) as pool:
         return list(pool.map(functools.partial(packet, out, size), questions))
+
+
+def answers(questions, shown, model, calls, route=functools.partial(openai, tiers=("default",))):
+    """The questions as the benchmark's evaluator reads them, each with its packet and the reader's answer."""
+    def one(pair):
+        question, records = pair
+        context = "\n".join(records)
+        reply = ask(f"""{HEADER}
+
+Records:
+{context}
+
+Question: {question['question']}
+
+Answer from the records. Reply with a JSON object: {{"reasoning": "<brief reasoning from the records>", "answer": "<your answer>"}}.""",
+                    {"required": ["answer"]}, "reader", model, None, calls, route)
+        return {"id": question["id"], "question": question["question"], "question_type": question["question_type"],
+                "source": question["source"], "ground_truth": question["answer"], "evidence": question["evidence"],
+                "generated_answer": str(reply["answer"]), "context": records}
+
+    return run_all(one, list(zip(questions, shown)))
