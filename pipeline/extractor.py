@@ -340,17 +340,21 @@ def write(doc, source_uri, starts):
 
 def extract(root, out, model, effort, calls, width=6, route=codex, room=300_000):
     """Every file under the folder `root` to `documents.jsonl` and `units.jsonl` in the folder `out`, in the order of
-    their paths, `width` files at a time. A chat with no turns is left out. Every call goes through `route`, and a text
-    over `room` characters is outlined in parts."""
+    their paths, `width` files at a time. A chat with no turns is left out, and so is a file that fails, which is
+    named with its error. Every call goes through `route`, and a text over `room` characters is outlined in parts."""
     def one(path):
-        doc = load(path)
-        starts = doc["units"]
-        if starts is None:
-            doc = outline(doc, model, effort, calls, route, room)
-            starts = split(doc["text"], doc["pieces"])
-            starts = merge(doc["text"], starts, model, effort, calls, route)
-            starts = group(doc["text"], starts, model, effort, calls, route)
-        return write(doc, path.relative_to(root).as_posix(), starts) if starts else []
+        try:
+            doc = load(path)
+            starts = doc["units"]
+            if starts is None:
+                doc = outline(doc, model, effort, calls, route, room)
+                starts = split(doc["text"], doc["pieces"])
+                starts = merge(doc["text"], starts, model, effort, calls, route)
+                starts = group(doc["text"], starts, model, effort, calls, route)
+            return write(doc, path.relative_to(root).as_posix(), starts) if starts else []
+        except Exception as error:
+            print(f"{path.name} left out: {type(error).__name__}: {error}", flush=True)
+            return []
 
     files = sorted(path for path in Path(root).rglob("*") if path.is_file())
     write_records(out, [row for rows in run_all(one, files, width) for row in rows])
