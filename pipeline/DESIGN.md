@@ -33,7 +33,7 @@ Shared, in `shared.py`:
 
 | Block | Job | Used by |
 |---|---|---|
-| `ask` | One model call: a prompt and the shape of the reply go in, a checked reply comes out, or the run stops. Each reply that fits is kept, so a rerun reads it back, and so are the tokens of every paid reply. | every stage |
+| `ask` | One model call: a prompt and the shape of the reply go in, a checked reply comes out, or, after five tries, the call fails. Each reply that fits is kept, so a rerun reads it back, and so are the tokens of every paid reply. | every stage |
 | `run_all` | Run many calls side by side in a rolling pool. | every stage |
 | `write_records`, `read_records` | Write a run's records to one file a type when the run ends, and read them back. | every stage |
 | `sentences` | The start and end of each sentence of a text. | extractor, `cut`, merge |
@@ -193,7 +193,8 @@ ask for a reply once.
 ## Code rules
 
 - One commit a block.
-- A model call that fails stops the run. It is never read as an empty answer.
+- A model call that fails is made again, up to five tries. If it still fails, its document is left out and named, or the
+  merge stops. It is never read as an empty answer.
 - No guard, retry or fallback without a failure that was seen.
 - No branch for one corpus. File formats are told apart in `load` and nowhere else.
 - A comment says what the code does, not how it came to be.
