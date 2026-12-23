@@ -420,6 +420,7 @@ def reconcile(read, similar_enough, max_tries, pairs_per_call, model, calls, rou
         for e in listed:
             its = [f for f in stated if f["subject"] == e["name"]]
             locals_.append({"id": len(locals_), "ui": unit["position"], "unit_id": unit["unit_id"], "name": e["name"],
+                            "words": name_words(e["name"]),
                             "kind": e["kind"], "named": e["named"], "major": e["major"],
                             "forms": list(dict.fromkeys(e["forms"] + [e["name"]])),
                             "surfaces": {s.casefold() for s in e["forms"] + [e["name"]]},
@@ -497,7 +498,7 @@ Return JSON {{"verdicts": [{{"pair": n, "verdict": "same" | "different", "reason
                     continue
                 if alike(a, b):
                     order, cosine = 0, 1.0
-                elif name_words(a["name"]) & name_words(b["name"]):
+                elif a["words"] & b["words"]:
                     order, cosine = 1, float(sims[a["id"], b["id"]])
                 else:
                     continue
