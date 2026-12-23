@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy
 import tiktoken
 
-from shared import ask, codex, embed, read_records, run_all, sentences, write_records
+from shared import SMALL, ask, codex, embed, read_records, run_all, sentences, write_records
 
 TABLES = """
 create table document (doc_id text primary key, title text, author text, occurred_at text, source_uri text);
@@ -380,7 +380,7 @@ def chunk(db, extracted, size=256, overlap=32):
     db.commit()
 
 
-def index(db, docs, extracted, path):
+def index(db, docs, extracted, path, embedding):
     """What a search reads. By keyword: a row for each fact (its line and its quote), cell, abstract and chunk. By meaning:
     a vector for each fact's line, each chunk, and each sentence of a cell, an abstract or the summary of a parent of two
     entities or more, with the name it is about in front. The vectors go to a `.npy` file beside the store, and `vec_row`
@@ -412,8 +412,9 @@ def index(db, docs, extracted, path):
         meanings += [("parent", None, str(parent_id), f"{name}: {text[a:b]}") for a, b in sentences(text)]
     db.executemany("insert into search values (?, ?, ?, ?)", words)
     db.executemany("insert into vec_row values (?, ?, ?, ?)", [(n, *row[:3]) for n, row in enumerate(meanings)])
-    db.execute("insert into vec_header values ('BAAI/bge-small-en-v1.5', 384)")
-    numpy.save(Path(path).with_suffix(".npy"), embed([row[3] for row in meanings]).astype(numpy.float16))
+    vectors = embed([row[3] for row in meanings], embedding)
+    db.execute("insert into vec_header values (?, ?)", (embedding, vectors.shape[1]))
+    numpy.save(Path(path).with_suffix(".npy"), vectors.astype(numpy.float16))
     db.commit()
 
 
@@ -561,10 +562,11 @@ Reply with a JSON object: {{"subgroups": [{{"name": "<a short name>", "works": [
     db.commit()
 
 
-def merge(extracted, ingested, out, model, light, calls, route=codex):
+def merge(extracted, ingested, out, model, light, calls, route=codex, embedding=SMALL):
     """The whole stage: every document's records to one store in the folder `out`, as `threadatlas.sqlite` and
     `threadatlas.npy`, with the judge's verdicts in `verdicts.jsonl`. The model `model` judges, and `light` judges what
-    comes from a chat and describes the parents. The store is built new each time."""
+    comes from a chat and describes the parents. A search goes by the vectors of the model `embedding`. The store is
+    built new each time."""
     path = Path(out, "threadatlas.sqlite")
     path.unlink(missing_ok=True)
     db = load(extracted, ingested, path)
@@ -576,5 +578,5 @@ def merge(extracted, ingested, out, model, light, calls, route=codex):
     catalogue(db, docs, shelve(db, docs, entities, graph, model, calls, route), model, calls, route)
     write_records(out, [{"record": "verdict", **row} for row in graph["ledger"]])
     chunk(db, extracted)
-    index(db, docs, extracted, path)
+    index(db, docs, extracted, path, embedding)
     db.close()
