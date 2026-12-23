@@ -124,11 +124,12 @@ def pointer(none="object", **more):
 
 STRING = {"type": "string"}
 OUTLINE_SHAPE = {
-    "required": ["source_class", "title", "author", "date", "regions", "pieces"],
+    "required": ["source_class", "title", "author", "date", "works", "regions", "pieces"],
     "properties": {
         "source_class": {"type": "string", "enum": ["canonical", "published", "authored"]},
         "title": pointer("null", title=STRING), "author": pointer("null", name=STRING),
         "date": pointer("null", value=STRING),
+        "works": {"type": "array", "items": pointer(title=STRING)},
         "regions": {"type": "array", "items": pointer(kind={"type": "string", "enum": KINDS})},
         "pieces": {"type": "array", "items": pointer()}}}
 
@@ -139,6 +140,7 @@ OUTLINE = """Below is one document as numbered lines. Answer with JSON only. Poi
   "title": {"index": n, "text": "...", "title": "the title as it should read"} or null,
   "author": {"index": n, "text": "...", "name": "the person's name as it should read"} or null,
   "date": {"index": n, "text": "...", "value": "..."} or null: the line stating when the work itself was written, or first published when that is all the file gives; never the date of a translation, an edition, a transcription or an ebook; null when the file states none. Write the value as YYYY, YYYY-MM or YYYY-MM-DD; a year before the common era is a signed year counting a year zero, so 1 BC is 0000 and 2 BC is -0001; put ~ after an approximate date, and write a range as its two ends joined by /,
+  "works": [{"index": n, "text": "...", "title": "the work's title as it should read"}, ...]: every separate work the document holds, in order, each pointed at the line where it begins. A separate work is one its author wrote as a whole of its own, such as a book, a play, a story, a poem, a letter, a treatise or a paper; the chapters, scenes and sections of one work are not separate works, and a document that is one work lists that one,
   "regions": [{"index": n, "text": "...", "kind": "..."}, ...],
   "pieces": [{"index": n, "text": "..."}, ...]
 }
@@ -167,12 +169,13 @@ def stated_date(value, line):
     return value
 
 
-def outline(doc, model, effort, calls, route=codex, room=300_000, again="medium"):
+def outline(doc, model, effort, calls, route=codex, room=300_000, again="medium", limit=600):
     """The document with its source class, title, author and date, and its pieces in order, which cover the text.
     A text over `room` characters is read in even parts, a call each, and the first part names the document. A part
     where one piece holds over 60% is asked again at the effort `again`, and that reply stands. A piece starts where
-    each region and each piece the model points at begins. It has its heading's line as its label, the kind of the
-    region it lies in, and the document's date. A pointer to no line is dropped and flagged."""
+    each work, region and piece the model points at begins. Its label is the first 80 characters of its
+    heading, or of the title of the work that begins there, and it has the kind of the region it lies in and the
+    document's date. A pointer to no line is dropped and flagged. A call may take `limit` seconds."""
     text = doc["text"]
     parts = [[] for _ in range(len(text) // room + 1)]
     for start, end in number(text):
@@ -182,17 +185,16 @@ def outline(doc, model, effort, calls, route=codex, room=300_000, again="medium"
         return " ".join(text[slice(*span)].split())
 
     def read(spans):
-        """A part's reply, with the place of each region and piece it points at."""
+        """A part's reply, with the place of each work, region and piece it points at."""
         prompt = OUTLINE % "\n".join(f"[{i}] {line(span)}" for i, span in enumerate(spans))
         for level in (effort, again):
-            said = ask(prompt, OUTLINE_SHAPE, "outline", model, level, calls, route)
-            regions = [locate(p, text, spans) for p in said["regions"]]
-            heads = [locate(p, text, spans) for p in said["pieces"]]
+            said = ask(prompt, OUTLINE_SHAPE, "outline", model, level, calls, lambda *asked: route(*asked, limit))
+            places = [[locate(p, text, spans) for p in said[k]] for k in ("works", "regions", "pieces")]
             first, last = spans[0][0], spans[-1][1]
-            edges = sorted({first, last, *(at[1] for at in regions + heads if at)})
+            edges = sorted({first, last, *(at[1] for at in sum(places, []) if at)})
             if max(b - a for a, b in zip(edges, edges[1:])) <= 0.6 * (last - first):
                 break
-        return said, regions, heads
+        return said, *places
 
     replies = run_all(read, parts)
     said = replies[0][0]
@@ -200,21 +202,24 @@ def outline(doc, model, effort, calls, route=codex, room=300_000, again="medium"
     date = stated_date(said["date"]["value"], line(parts[0][about["date"][0]])) if about["date"] else None
     lost = Counter(k for k in about if said[k] and not about[k])
 
-    regions, labels = [], {}
-    for spans, (reply, places, heads) in zip(parts, replies):
+    regions, titles, labels = [], {}, {}
+    for spans, (reply, works, places, heads) in zip(parts, replies):
+        titles |= {at[1]: p["title"] for at, p in zip(works, reply["works"])
+                   if at and (at[0] or not regions)}     # at a later part's first line the work is the last one, going on
         found = sorted((at[1], p["kind"]) for at, p in zip(places, reply["regions"]) if at)
         if regions and found and found[0][1] == regions[-1][1]:     # the part goes on in the last one's region
             found = found[1:]
         regions += found
         labels |= {start: line((start, spans[i][1])) for i, start in filter(None, heads)}
-        lost.update(["region" for at in places if not at] + ["piece" for at in heads if not at])
+        for name, those in (("work", works), ("region", places), ("piece", heads)):
+            lost.update(name for at in those if not at)
 
     regions[0] = (0, regions[0][1])
     pieces = []
-    for start in sorted({s for s, _ in regions} | set(labels)):
+    for start in sorted({s for s, _ in regions} | set(titles) | set(labels)):
         kind = [k for s, k in regions if s <= start][-1]
-        label = labels.get(start) or ("opening" if kind == "body" else kind.replace("_", " "))
-        pieces.append({"start": start, "label": label, "kind": kind, "occurred_at": date})
+        label = labels.get(start) or titles.get(start) or ("opening" if kind == "body" else kind.replace("_", " "))
+        pieces.append({"start": start, "label": label[:80], "kind": kind, "occurred_at": date})
     return {**doc, "source_class": doc["source_class"] or said["source_class"],
             "title": said["title"]["title"] if about["title"] else None,
             "author": said["author"]["name"] if about["author"] else None, "pieces": pieces,
