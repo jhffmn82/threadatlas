@@ -52,8 +52,8 @@ def paced(route, most):
 
 def build(root, out, reader, judge, calls, route):
     """The files under the folder `root` to a store, in the folders `extracted`, `ingested` and `store` of `out`. The
-    documents are ingested one at a time, in the order of their paths, and one that fails is named with its error and
-    left out of all three. Returned are the paths of the files that are not in the store."""
+    documents are ingested one at a time, in the order of their paths, and one that fails is named with its error.
+    Returned are the paths of the files that are not in; while there are any, the store is not made."""
     extracted, ingested, store = (Path(out, stage) for stage in ("extracted", "ingested", "store"))
     for folder in (extracted, ingested, store):
         folder.mkdir(parents=True, exist_ok=True)
@@ -61,23 +61,22 @@ def build(root, out, reader, judge, calls, route):
     units = collections.defaultdict(list)
     for unit in read_records(extracted, "unit"):
         units[unit["doc_id"]].append(unit)
-    done = []
+    missing = {path.relative_to(root).as_posix() for path in Path(root).rglob("*") if path.is_file()}
 
     def rows():
         for doc in read_records(extracted, "document"):
             print(time.ctime(), doc["source_uri"], flush=True)
             try:
                 yield from ingest({**doc, "units": units[doc["doc_id"]]}, reader, judge, calls, route)
-                done.append(doc)
+                missing.discard(doc["source_uri"])
             except Exception as error:
                 print(f"{doc['source_uri']} left out: {type(error).__name__}: {error}", flush=True)
 
     write_records(ingested, rows())
-    write_records(extracted, [row for doc in done for row in (doc, *units[doc["doc_id"]])])
-    print(time.ctime(), "merge", flush=True)
-    merge(extracted, ingested, store, judge, reader, calls, route)
-    files = {path.relative_to(root).as_posix() for path in Path(root).rglob("*") if path.is_file()}
-    return sorted(files - {doc["source_uri"] for doc in done})
+    if not missing:
+        print(time.ctime(), "merge", flush=True)
+        merge(extracted, ingested, store, judge, reader, calls, route)
+    return sorted(missing)
 
 
 if __name__ == "__main__":
@@ -88,6 +87,7 @@ if __name__ == "__main__":
     command.add_argument("--most", type=int, default=95, help="the percent of the week's Codex limit at which it waits")
     given = command.parse_args()
     missing = build(given.root, given.out, "gpt-5.6-luna", "gpt-5.6-terra", given.calls, paced(codex, given.most))
-    print(time.ctime(), "done", flush=True)
     if missing:
-        sys.exit("\n".join(["Left out; the same command tries them again:", *missing]))
+        sys.exit("\n".join(["Not merged: these files are not in. The same command tries them again, and one that fails every "
+                            "time has to leave the folder.", *missing]))
+    print(time.ctime(), "done", flush=True)
