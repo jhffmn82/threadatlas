@@ -33,7 +33,7 @@ Shared, in `shared.py`:
 
 | Block | Job | Used by |
 |---|---|---|
-| `ask` | One model call: a prompt and the shape of the reply go in, a checked reply comes out, or the run stops. Each reply that fits is kept, so a rerun reads it back. | every stage |
+| `ask` | One model call: a prompt and the shape of the reply go in, a checked reply comes out, or the run stops. Each reply that fits is kept, so a rerun reads it back, and so are the tokens of every paid reply. | every stage |
 | `run_all` | Run many calls side by side in a rolling pool. | every stage |
 | `write_records`, `read_records` | Write a run's records to one file a type when the run ends, and read them back. | every stage |
 | `sentences` | The start and end of each sentence of a text. | extractor, `cut`, merge |
@@ -42,8 +42,8 @@ Shared, in `shared.py`:
 | `surface_spans` | Each place a name stands in a text as whole words. | ingestor |
 | `embed` | Text to vector. | ingestor, merge, retrieval |
 
-`ask` reaches the model through the Codex command line on a ChatGPT subscription. The route is one function, and
-no other code knows which it is.
+`ask` reaches the model through its route: `codex`, the Codex command line on a ChatGPT subscription, or `openai`,
+the paid API, for Kaggle. No other code knows which it is.
 
 Extractor, in `extractor.py`:
 
