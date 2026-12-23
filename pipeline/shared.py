@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import tempfile
 import threading
+import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -86,10 +87,11 @@ def openai(prompt, model, effort, limit=600):
         said["service_tier"], said["usage"]["prompt_tokens"], said["usage"]["completion_tokens"])
 
 
-def ask(prompt, shape, stage, model, effort, calls, route=codex):
-    """The reply to a prompt as a dict that fits `shape`. A call that outlasts its route's limit is made once more, and
-    a reply that misses the shape is asked for once more with the error; a second miss stops the run. A reply that
-    fits is kept in `calls`, where a rerun reads it back, and so are the tokens of every paid reply."""
+def ask(prompt, shape, stage, model, effort, calls, route=codex, waits=(60, 300, 900, 1800)):
+    """The reply to a prompt as a dict that fits `shape`. A call that fails is made again after each of the `waits`, in
+    seconds, and a reply that misses the shape is asked for again at once, with the error. The failure of the last try
+    is raised. A reply that fits is kept in `calls`, where a rerun reads it back, and so are the tokens of every paid
+    reply."""
     key = hashlib.sha256(json.dumps([model, effort, prompt]).encode()).hexdigest()
     with closing(sqlite3.connect(calls, timeout=900)) as db:
         db.execute("create table if not exists call (key primary key, stage, model, effort, prompt, reply)")
@@ -98,7 +100,7 @@ def ask(prompt, shape, stage, model, effort, calls, route=codex):
         if kept:
             return json.loads(kept[0])
         sent = prompt
-        for last in (False, True):
+        for wait in (*waits, None):
             try:
                 text, paid = route(sent, model, effort)
                 if paid:
@@ -107,21 +109,24 @@ def ask(prompt, shape, stage, model, effort, calls, route=codex):
                 reply = json.loads(text)
                 check_schema(reply, shape)
                 break
-            except (subprocess.TimeoutExpired, requests.Timeout):
-                if last:
-                    raise
             except ValueError as error:
-                if last:
+                if wait is None:
                     raise
                 sent = (f"{prompt}\n\nYour previous reply did not fit the required shape "
                         f"({type(error).__name__}: {error}). Reply again, in exactly the shape asked for.")
+            except (RuntimeError, subprocess.TimeoutExpired, requests.RequestException) as error:
+                if wait is None:
+                    raise
+                print(f"{stage}: {type(error).__name__}: {str(error)[-200:]}; again in {wait} s", flush=True)
+                time.sleep(wait)
         with db:
             db.execute("insert or replace into call values (?, ?, ?, ?, ?, ?)", (key, stage, model, effort, sent, text))
         return reply
 
 
 def run_all(function, items, width=16):
-    """`function` over the items side by side, the results in the items' order. An error in one stops the run."""
+    """`function` over the items side by side, the results in the items' order. An error in one is raised,
+    and the items not yet begun are dropped."""
     with ThreadPoolExecutor(width) as pool:
         return list(pool.map(function, items))
 
