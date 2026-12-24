@@ -35,6 +35,16 @@ Return JSON {{"units": [{{"unit", "reason", "verdict": "leave out" | "keep"}}]}}
     return {u["position"]: out[str(u["position"])] for u in units if str(u["position"]) in out}
 
 
+def ask_list(prompt, shape, stage, model, calls, route):
+    """The list the reader gives for a prompt. An empty one is asked for twice more, with a
+    blank line added so that `ask` does not replay the empty reply."""
+    for n in range(3):
+        listed = ask(prompt + "\n" * n, shape, stage, model, "low", calls, route)[stage]
+        if listed:
+            break
+    return listed
+
+
 ENTITY_SHAPE = {"type": "object", "required": ["entities"], "properties": {"entities": {"type": "array", "items": {
     "type": "object", "required": ["name", "named", "kind", "surface_forms"], "properties": {
         "name": {"type": "string"}, "named": {"type": "boolean"}, "kind": {"type": "string"},
@@ -48,7 +58,7 @@ def entities(doc, unit, around, model, calls, route):
     to the first entity listed that has it, and an entity left with none is dropped. `passage` is about
     `around` words of the text, half before the place of its longest surface form and half from there on."""
     text = doc["text"][unit["start"]:unit["end"]]
-    reply = ask(f"""TEXT ({unit['label']}):
+    listed = ask_list(f"""TEXT ({unit['label']}):
 {text}
 
 Above is one unit of a longer document. Identify the entities it involves: anything that acts, is acted upon, or is discussed in its own right, plus anything named, however briefly mentioned.
@@ -59,9 +69,9 @@ Return JSON {{"entities": [{{"name", "named", "kind", "salience", "surface_forms
 - kind: one lowercase word for the kind of thing it is
 - salience: "major" only if it would appear in a two-sentence summary of this text, else "minor"
 - surface_forms: every distinct string the text uses to refer to it, copied exactly, bare pronouns excluded""",
-                ENTITY_SHAPE, "entities", model, "low", calls, route)
+                      ENTITY_SHAPE, "entities", model, calls, route)
     kept, dropped, claimed = [], [], set()
-    for e in reply["entities"]:
+    for e in listed:
         name = " ".join(e["name"].split())
         if not name or name in {k["name"] for k in kept}:
             continue
@@ -122,7 +132,7 @@ def facts(doc, unit, listed, cap, model, calls, route):
     known = {loose_name(n): n for n in names}
 
     def one(span):
-        return ask(f"""TEXT ({unit['label']}):
+        return ask_list(f"""TEXT ({unit['label']}):
 {text[slice(*span)]}
 
 Above is part of a longer document; below, the entities of the section it is from. For each entity, give every lasting fact the text states about it: what it is, its attributes, its relationships to the other entities. Leave out passing actions and remarks.
@@ -138,7 +148,7 @@ Return JSON {{"facts": [{{"subject", "predicate", "object", "qualifiers", "quote
 
 ENTITIES: {", ".join(names)}
 MAJOR: {", ".join(e["name"] for e in listed if e["major"])}""",
-                   FACT_SHAPE, "facts", model, "low", calls, route)["facts"]
+                        FACT_SHAPE, "facts", model, calls, route)
 
     kept, rejected, seen = [], [], set()
     parts = cut(text, cap)
