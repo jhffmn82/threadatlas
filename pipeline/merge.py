@@ -279,17 +279,43 @@ def place(docs, entities, apart, model, chat_model, calls, route=codex):
     return graph
 
 
-def join(docs, entities, apart, graph, model, chat_model, calls, route=codex, most=5):
-    """Unite the parents that share a name and are one thing, under the one founded first. A parent is judged against up to
-    `most` others, the closer first and a call for each, leaving out those its founder was judged against when it was
-    placed. Two parents holding entities that are `apart` are never united."""
+def other_names(entities, graph, model, calls, route=codex, most=40):
+    """{parent: the folded names the model knows it by elsewhere}, asked `most` parents to a call. A parent is shown as its
+    entity with the most facts, and one with no name a match may be made on is not asked about."""
+    shown = {parent: entities[min(members, key=lambda key: (-len(entities[key]["facts"]), key))]
+             for parent, members in graph["members"].items() if any(names_of(entities[key]) for key in members)}
+    parents = list(shown)
+    jobs = [parents[n:n + most] for n in range(0, len(parents), most)]
+
+    def call(job):
+        lines = "\n".join(f"{n}. {e['name']} ({e['kind']}): {(e['abstract'] or '; '.join(e['facts'][:4]))[:300]}"
+                          for n, e in enumerate((shown[parent] for parent in job), 1))
+        return ask(f"""Below are people, places, things and concepts that a collection of documents speaks of, numbered. For each, list the other names the same one goes by: in other languages, traditions, translations and spellings. List a name only when it is a name of that very one, not of a relative, a part, a namesake or something like it. Leave out an entry when you know of no other name for it.
+
+{lines}
+
+Reply with a JSON object: {{"entries": [{{"entry": <its number>, "names": [<its other names>]}}]}}.""",
+                   {"type": "object", "required": ["entries"], "properties": {"entries": {"type": "array", "items": {
+                       "type": "object", "required": ["entry", "names"], "properties": {
+                           "entry": {"type": "integer", "enum": list(range(1, len(job) + 1))},
+                           "names": {"type": "array", "items": {"type": "string"}}}}}}},
+                   "names", model, "low", calls, route)["entries"]
+
+    return {job[entry["entry"] - 1]: names_of(entry) for job, entries in zip(jobs, run_all(call, jobs)) for entry in entries}
+
+
+def join(docs, entities, apart, graph, others_of, model, chat_model, calls, route=codex, most=5):
+    """Unite the parents that are one thing, under the one founded first. Two are judged when they share a name, or when
+    one holds a name `other_names` gave the other. A parent is judged against up to `most` others, the closer first and a
+    call for each, leaving out those its founder was judged against when it was placed. Two parents holding entities that
+    are `apart` are never united."""
     parent, members, row = graph["parent"], graph["members"], graph["row"]
     settled = {frozenset((r["entity"], other)) for r in graph["ledger"] if not r["parent"] for other in r["offered"]}
     settled |= {frozenset(parent[key] for key in pair) for pair in apart}
     pairs = set()
     for a in members:
-        names = {name for key in members[a] for name in names_of(entities[key])}
-        others = {parent[graph["keys"][at]] for name in names for at in graph["named"][name]} - {a}
+        names = {name for key in members[a] for name in names_of(entities[key])} | others_of.get(a, set())
+        others = {parent[graph["keys"][at]] for name in names for at in graph["named"].get(name, ())} - {a}
         near = [(float(graph["vectors"][row[a]] @ graph["vectors"][row[b]]), b) for b in others if frozenset((a, b)) not in settled]
         pairs |= {(closeness, *sorted((a, b), key=row.get)) for closeness, b in sorted(near, reverse=True)[:most]}
     pairs = sorted(pairs, reverse=True)
@@ -573,7 +599,7 @@ def merge(extracted, ingested, out, model, light, calls, route=codex, embedding=
     docs, entities = read(db, ingested)
     apart = ruled_apart(ingested, entities)
     graph = place(docs, entities, apart, model, light, calls, route)
-    join(docs, entities, apart, graph, model, light, calls, route)
+    join(docs, entities, apart, graph, other_names(entities, graph, light, calls, route), model, light, calls, route)
     save(db, docs, entities, describe(docs, entities, graph, light, calls, route))
     catalogue(db, docs, shelve(db, docs, entities, graph, model, calls, route), model, calls, route)
     write_records(out, [{"record": "verdict", **row} for row in graph["ledger"]])
