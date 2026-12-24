@@ -2,6 +2,7 @@
 import collections
 import functools
 import json
+import os
 import re
 import sqlite3
 from pathlib import Path
@@ -204,7 +205,7 @@ def text_of(store, record):
 @functools.cache
 def reranker():
     from fastembed.rerank.cross_encoder import TextCrossEncoder
-    return TextCrossEncoder("Xenova/ms-marco-MiniLM-L-6-v2")
+    return TextCrossEncoder("Xenova/ms-marco-MiniLM-L-6-v2", threads=int(os.environ.get("THREADS", 0)) or None)
 
 
 def rerank(store, question, pool):
