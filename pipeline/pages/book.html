@@ -4,7 +4,7 @@
 {{ part.crumbs([book]) }}
 <h1>{{ book.title }}</h1>
 <p class="facts-line">{{ book.author or "author unknown" }} · {{ book.when }} · {{ part.n(book.units|length, "section", "sections") }} · {{ part.n(people|length, "entity", "entities") }}</p>
-{% if book.source %}<p class="called">Text from {{ book.source if "github.com" in book.source else book.source|urlize }}.</p>{% endif %}
+{% if book.source %}<p class="called">Text from {{ book.source if "github.com" in book.source else book.source|urlize(target="_blank") }}.</p>{% endif %}
 {% endblock %}
 {% block body %}
 <main>

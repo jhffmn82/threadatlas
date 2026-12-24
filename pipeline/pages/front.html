@@ -29,7 +29,7 @@
 <section id="about"><h2>About this wiki</h2>
 <div class="tiles">{% for count, label, href in counts %}<{{ "a href=" ~ href if href else "div" }} class="tile"><b>{{ "{:,}".format(count) }}</b>{{ label }}</{{ "a" if href else "div" }}>{% endfor %}</div>
 <p>ThreadAtlas is an attempt to build a knowledge graph that can be verified and that keeps a person in the loop. A model organizes the documents into the graph you can walk here. In this design it is never the source of truth: the source text is.</p>
-<p>The paper: Justin Hoffman and Xing Fang, <a href="https://arxiv.org/abs/2612.33760">ThreadAtlas: A Provenance-Preserving Knowledge Graph Framework for Retrieval-Augmented Generation</a>, arXiv 2612.33760, 2026.</p></section>
+<p>The paper: Justin Hoffman and Xing Fang, <a href="https://arxiv.org/abs/2612.33760" target="_blank" rel="noopener">ThreadAtlas: A Provenance-Preserving Knowledge Graph Framework for Retrieval-Augmented Generation</a>, arXiv 2612.33760, 2026.</p></section>
 
 {% if followed %}
 <section id="follow"><h2>How to check a claim</h2>
