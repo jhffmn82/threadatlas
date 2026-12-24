@@ -624,9 +624,9 @@ Reply with a JSON object: {{"subgroups": [{{"name": "<a short name>", "works": [
 
 def merge(extracted, ingested, out, model, light, calls, route=codex, embedding=SMALL):
     """The whole stage: every document's records to one store in the folder `out`, as `threadatlas.sqlite` and
-    `threadatlas.npy`, with the judge's verdicts in `verdicts.jsonl`. The model `model` judges, and `light` judges what
-    comes from a chat and describes the parents. A search goes by the vectors of the model `embedding`. The store is
-    built new each time."""
+    `threadatlas.npy`, with the judge's verdicts in `verdicts.jsonl`. The model `model` judges and describes the
+    parents, and `light` gives their other names and judges what comes from a chat. A search goes by the vectors of the
+    model `embedding`. The store is built new each time."""
     path = Path(out, "threadatlas.sqlite")
     path.unlink(missing_ok=True)
     db = load(extracted, ingested, path)
