@@ -73,6 +73,7 @@ Where it differs from V1:
   written ..." when there is one; V1's did neither.
 - The outline does not ask for a contents count or a separate publication.
 - A label is at most 80 characters.
+- A unit with no heading is named by its first 80 characters; V1 called it "opening".
 - A unit may start inside a numbered line, at its copied words.
 - A joined piece keeps every heading in it, and a join has no size limit.
 - The `group` prompt drops V1's "a unit is all body, or all notes, or all appendix", which made the model group a
