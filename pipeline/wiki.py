@@ -8,6 +8,7 @@ import math
 import os
 import re
 import sqlite3
+import threading
 import unicodedata
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
@@ -25,7 +26,9 @@ PALETTE = ("#2c5a8c", "#b0532c", "#3f7d5a", "#7b4ea3", "#a8841f", "#2f8a8a", "#a
 
 
 def rows(wiki, sql, *values):
-    return wiki["db"].execute(sql, values).fetchall()
+    """What the store answers. Readers share one connection, so they take turns: at once, they get each other's answers."""
+    with wiki["turn"]:
+        return wiki["db"].execute(sql, values).fetchall()
 
 
 def years(date):
@@ -67,8 +70,8 @@ def open_wiki(folder, extracted, front, sources, title):
     db.row_factory = sqlite3.Row
     searcher = ThreadPoolExecutor(1)        # a store answers only in the thread that opened it
     store = searcher.submit(open_store, folder, extracted).result()
-    wiki = {"db": db, "title": title, "front": front, "searcher": searcher, "store": store, "texts": store["texts"],
-            "bounds": store["bounds"], "books": {}, "units": {}, "nodes": {}, "pages": {}, "collections": {},
+    wiki = {"db": db, "turn": threading.Lock(), "title": title, "front": front, "searcher": searcher, "store": store,
+            "texts": store["texts"], "bounds": store["bounds"], "books": {}, "units": {}, "nodes": {}, "pages": {}, "collections": {},
             "names": collections.defaultdict(dict)}
     for row in sorted(rows(wiki, "select * from document"), key=lambda r: (years(r["occurred_at"]) or [9999], r["title"])):
         wiki["books"][row["doc_id"][:8]] = {
