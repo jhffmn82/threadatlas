@@ -318,14 +318,16 @@ def group(text, pieces, model, effort, calls, route=codex, cap=4000):
 def units(doc_id, text, starts):
     """The unit records of a document from where each unit starts. A unit runs to the next start, the
     first from the top of the text and the last to its end. Its id is a hash of the document's id, the
-    number of earlier units with the same text, and the text."""
+    number of earlier units with the same text, and the text. One labelled "opening", which has no
+    heading, is named by its first 80 characters."""
     edges = [0] + [s["start"] for s in starts[1:]] + [len(text)]
     out, seen = [], Counter()
     for position, s in enumerate(starts):
         start, end = edges[position], edges[position + 1]
         body = text[start:end]
+        label = re.sub(r"^opening( \.\. opening)?", lambda _: " ".join(body[:400].split())[:80], s["label"])
         out.append({"unit_id": hashlib.sha256(f"{doc_id}\n{seen[body]}\n{body}".encode("utf-8")).hexdigest(),
-                    "doc_id": doc_id, "position": position, "label": s["label"], "kind": s["kind"],
+                    "doc_id": doc_id, "position": position, "label": label, "kind": s["kind"],
                     "start": start, "end": end, "occurred_at": s["occurred_at"]})
         seen[body] += 1
     return out
