@@ -197,6 +197,17 @@ ask for a reply once.
 `books.ps1` runs it as a Windows task that comes back after a failure or a restart of the PC, until the store is made or
 `run.py` has failed three times in a row.
 
+`build` takes the model a store is searched with: `bge-small` unless told, and `bge-large` for GraphRAG-Bench. The store
+names its model, and a question is embedded with the same one. Names are always compared with `bge-small`.
+
+GraphRAG-Bench, in `bench.py`:
+
+1. `benchmark`: one of its sets, `medical` or `novel`, as a folder of documents and its questions.
+2. `packets`: for each question, about 12,000 tokens of records from its own document.
+3. `answers`: the reader's answer to each question, from its packet.
+4. `score`: the benchmark's own evaluator, unchanged, in an environment of its own.
+5. `board` and `bill`: the leaderboard's figures, and what each stage of the run paid.
+
 ## Code rules
 
 - One commit a block.
