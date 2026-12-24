@@ -126,22 +126,25 @@ Global merge, in `merge.py`:
    with a capital letter or a digit; then those at similarity 0.80 or more.
 4. `judge`: one call shows an entity with all its offers and picks one or none.
 5. `place`: documents go one at a time, oldest first. An entity joins the parent picked, or founds one.
-6. `join`: parents that share a name and have not been compared are judged a pair a call, and united when they are one
-   thing.
-7. `describe`: a parent's name, its kind and a line for each of its entities.
-8. `save`: the parents, and each entity's link to its parent. A person whose chats were read is one parent.
-9. `weigh`: how much of a book or paper each parent is, which says how related two of them are.
-10. `belongs`: one call shows a book or paper with up to five bodies of work and picks one or none.
-11. `shelve`: the books and papers into bodies of work, one at a time, oldest first; then the bodies are compared.
-12. `catalogue`: each body of two works or more gets a name, a description and subgroups, for the wiki.
-13. `chunk`: each unit cut into chunks of 256 tokens, with the facts each one holds.
-14. `index`: facts, summaries and chunks into the keyword and vector indexes.
-15. `merge`: the blocks run in order, to `threadatlas.sqlite`, `threadatlas.npy` and `verdicts.jsonl`.
+6. `other_names`: the light model gives the other names each parent goes by, 40 parents to a call.
+7. `join`: parents that share a name, or where one holds another name of the other, and that have not been compared are
+   judged a pair a call, and united when they are one thing.
+8. `describe`: a parent's name, its kind and a line for each of its entities.
+9. `save`: the parents, and each entity's link to its parent. A person whose chats were read is one parent.
+10. `weigh`: how much of a book or paper each parent is, which says how related two of them are.
+11. `belongs`: one call shows a book or paper with up to five bodies of work and picks one or none.
+12. `shelve`: the books and papers into bodies of work, one at a time, oldest first; then the bodies are compared.
+13. `catalogue`: each body of two works or more gets a name, a description and subgroups, for the wiki.
+14. `chunk`: each unit cut into chunks of 256 tokens, with the facts each one holds.
+15. `index`: facts, summaries and chunks into the keyword and vector indexes.
+16. `merge`: the blocks run in order, to `threadatlas.sqlite`, `threadatlas.npy` and `verdicts.jsonl`.
 
 Where it differs from V1:
 
 - Documents are placed one at a time and the parents joined once, at the end; V1 placed 32 side by side and joined after
   each tenth of the corpus.
+- Parents are also compared by the other names the model knows them by; V1 compared only those that shared a name, so
+  Demeter and Ceres never met.
 - The judge sees all of an entity's offers in one call; V1 took a call for each, up to five.
 - Only an entity's names are matched as names; V1 also matched its surface forms.
 - An accent is dropped and its letter kept; V1 dropped the letter, so "Brahmâ" matched "Brahm".
