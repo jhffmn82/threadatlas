@@ -69,6 +69,8 @@ Where it differs from V1:
   a part.
 - A document has the one date its own page states; V1 also looked dates up on the web.
 - A date typed in the wrong form, such as `830~` or `~0100`, is put right; V1 dropped it.
+- The outline prompt says a translator or an editor is not the author, and takes the date from the line "This work was
+  written ..." when there is one; V1's did neither.
 - The outline does not ask for a contents count or a separate publication.
 - A label is at most 80 characters.
 - A unit may start inside a numbered line, at its copied words.
