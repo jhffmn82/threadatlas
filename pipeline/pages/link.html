@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% import "parts.html" as part with context %}
+{% block header %}
+<div class="crumb"><a href="/">{{ wiki.title }}</a> › <a href="{{ page.href }}#connections">{{ page.name }}</a></div>
+<h1>{{ page.name }} and {{ other.name }}</h1>
+<p class="facts-line">Every fact that links <a href="{{ page.href }}">{{ page.name }}</a> and <a href="{{ other.href }}">{{ other.name }}</a>, book by book. {{ part.words() }}</p>
+{% endblock %}
+{% block body %}
+<main class="full narrow">
+{% for group in found %}
+<section class="account"><h2><a href="{{ group.book.href }}">{{ group.book.title }}</a></h2><p class="note">{{ group.book.author or "author unknown" }}, {{ group.book.when }}</p>
+<ul class="pairs">{% for line in group.lines %}<li>{{ part.sentence(line.said) }}{{ part.quotes(line.quotes) }}</li>{% endfor %}</ul></section>
+{% endfor %}
+</main>
+{% endblock %}

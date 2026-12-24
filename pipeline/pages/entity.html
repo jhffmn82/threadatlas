@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% import "parts.html" as part with context %}
+{% block header %}
+{{ part.crumbs(page.books) }}
+<h1>{{ page.name }}</h1>
+<p class="facts-line">{{ page.kind }} · in {{ part.n(page.books|length, "book", "books") }} · {{ part.n(page.facts, "fact", "facts") }} · {{ part.n(linked|length, "connection", "connections") }}</p>
+{% if names|length > 1 %}
+<p class="called">Called {% for name, count in names[:8] %}<b>{{ name }}</b>{% if count > 1 %} in {{ count }} books{% endif %}{{ ", " if not loop.last }}{% endfor %}{% if names|length > 8 %} and {{ names|length - 8 }} other names{% endif %}.</p>
+{% endif %}
+{% endblock %}
+{% block body %}
+<main>
+<section id="summary" class="model">
+<h2>{{ "What the books say" if lines|length > 1 else "Summary" }} {{ part.model() }}</h2>
+{% if lines|length > 1 %}
+<ol class="through">
+{% for line in lines %}
+{% if loop.index == 11 %}</ol><details class="rest"><summary>{{ part.n(lines|length - 10, "more account", "more accounts") }}</summary><ol class="through">{% endif %}
+<li><span class="date">{{ line.node.book.when }}</span><div><a href="#{{ line.node.node_id.replace(':', '-') }}">{{ line.node.book.title }}</a> {{ line.text }}</div></li>
+{% endfor %}
+</ol>{% if lines|length > 10 %}</details>{% endif %}
+{% else %}
+<p class="lead">{{ told[0].abstract or lines[0].text }}</p>
+{% endif %}
+</section>
+
+{% if linked %}
+<section id="connections">
+<h2>Connections {{ part.words() }}</h2>
+{% if linked|length > 2 %}{{ part.ring(figure) }}{% endif %}
+<table class="links">
+{% for link in linked %}
+{% if loop.index == 13 %}</table><details class="rest"><summary>{{ part.n(linked|length - 12, "more connection", "more connections") }}</summary><table class="links">{% endif %}
+<tr><td><a href="{{ link.page.href }}">{{ link.page.name }}</a> {{ part.kind(link.page, colours) }}</td>
+<td class="how">{% for how, count in link.how %}{{ how }}{% if count > 1 %} ×{{ count }}{% endif %}{{ ", " if not loop.last }}{% endfor %}</td>
+<td class="count"><a href="{{ page.href }}?with={{ link.page.members[0].node_id.replace(':', '-') }}">{{ part.n(link.facts, "fact", "facts") }}{% if link.books > 1 %} in {{ link.books }} books{% endif %}</a></td></tr>
+{% endfor %}
+</table>{% if linked|length > 12 %}</details>{% endif %}
+</section>
+{% endif %}
+
+{% for account in told %}
+{% set book = account.node.book %}
+<section class="account" id="{{ account.node.node_id.replace(':', '-') }}">
+<h2>{% if told|length > 1 %}{{ account.node.name }} in {% else %}In {% endif %}<a href="{{ book.href }}">{{ book.title }}</a></h2>
+<p class="note">{{ book.author or "author unknown" }}, {{ book.when }}</p>
+{% if told|length > 1 and account.abstract %}<p class="model">{{ account.abstract }} {{ part.model() }}</p>{% endif %}
+{% if account.cells %}
+<details class="part"><summary>Section by section <span class="note">{{ part.n(account.cells|length, "section", "sections") }}</span></summary>
+<div class="model">
+{% for cell in account.cells %}
+<h4><a href="{{ cell.unit.href }}">{{ short(cell.unit.label, 100) }}</a></h4><p>{{ cell.text }}</p>
+{% endfor %}
+</div></details>
+{% endif %}
+{% if account.claims %}
+<h3>Claims {{ part.words() }} <span class="note">{{ part.n(account.claims|length, "claim", "claims") }}, in the order the book makes them. Open one for its quotations.</span></h3>
+{% set shown = 8 if told|length > 1 else 25 %}
+{% for line in account.claims[:shown] %}{{ part.claim(line) }}{% endfor %}
+{% if account.claims|length > shown %}
+<details class="rest"><summary>{{ part.n(account.claims|length - shown, "more claim", "more claims") }}</summary>
+{% for line in account.claims[shown:] %}{{ part.claim(line) }}{% endfor %}
+</details>
+{% endif %}
+{% endif %}
+</section>
+{% endfor %}
+</main>
+<aside><div class="box">
+<h2>On this page</h2>
+<ul><li><a href="#summary">{{ "What the books say" if lines|length > 1 else "Summary" }}</a></li>
+{% if linked %}<li><a href="#connections">Connections</a></li>{% endif %}</ul>
+<h2>{{ "Book by book" if told|length > 1 else "The book" }}</h2>
+<ol class="contents">
+{% for account in told %}
+<li><a href="#{{ account.node.node_id.replace(':', '-') }}">{{ account.node.book.title }}</a> <span class="note">{% if account.node.name != page.name %}{{ account.node.name }}, {% endif %}{{ part.n(account.node.facts, "fact", "facts") }}</span></li>
+{% endfor %}
+</ol>
+</div></aside>
+{% endblock %}

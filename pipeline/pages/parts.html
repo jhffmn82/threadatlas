@@ -1,0 +1,61 @@
+{% macro model() %}<span class="by">written by a model</span>{% endmacro %}
+{% macro words() %}<span class="by">worded by a model</span>{% endmacro %}
+
+{% macro name(part) %}{% if part.href %}<a href="{{ part.href }}">{{ part.text }}</a>{% else %}{{ part.text }}{% endif %}{% endmacro %}
+
+{% macro sentence(said) %}
+{% for part in said.parts %}{{ name(part) }}{{ " " if not loop.last }}{% endfor %}{% if said.more %} <span class="more-said">({{ said.more }})</span>{% endif %}
+{% endmacro %}
+
+{% macro quotes(list, where=True) %}
+<ul class="quotes">
+{% for quote in list %}
+<li><a class="quote" href="{{ quote.href }}">“{{ quote.text }}”</a>{% if where %}<span class="where">{{ quote.unit }}</span>{% endif %}</li>
+{% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro claim(line) %}
+<details class="claim"><summary><span class="said">{{ sentence(line.said) }}</span>
+<a class="go" href="{{ line.quotes[0].href }}">{{ "read it" if line.quotes|length == 1 else "first of " ~ line.quotes|length }} →</a></summary>
+{{ quotes(line.quotes) }}</details>
+{% endmacro %}
+
+{% macro kind(page, colours) %}<span class="kind"><i style="background:{{ colours.get(page.kind, '#9aa5b1') }}"></i>{{ page.kind }}</span>{% endmacro %}
+
+{% macro ring(figure) %}
+<svg class="figure" viewBox="0 0 {{ figure.width }} {{ figure.height }}" role="img" aria-label="How these entities are linked">
+{% for x1, y1, x2, y2, thick in figure.lines %}
+<line x1="{{ x1|round(1) }}" y1="{{ y1|round(1) }}" x2="{{ x2|round(1) }}" y2="{{ y2|round(1) }}" stroke-width="{{ thick|round(1) }}"/>
+{% endfor %}
+{% for dot in figure.dots %}
+<a href="{{ dot.page.href }}"><title>{{ dot.page.name }}: {{ dot.page.kind }}, in {{ dot.page.books|length }} {{ "book" if dot.page.books|length == 1 else "books" }}</title>
+<circle cx="{{ dot.x|round(1) }}" cy="{{ dot.y|round(1) }}" r="{{ dot.r|round(1) }}" fill="{{ dot.colour }}"/>
+<text x="{{ (dot.x + (0 if dot.side == 'middle' else dot.r + 6 if dot.side == 'start' else -dot.r - 6))|round(1) }}" y="{{ (dot.y + (4 if dot.side != 'middle' else -dot.r - 7 if dot.y < figure.height / 2 else dot.r + 16))|round(1) }}" text-anchor="{{ dot.side }}">{{ short(dot.page.name, 26) }}</text></a>
+{% endfor %}
+{% if figure.centre %}
+<circle cx="{{ figure.width / 2 }}" cy="{{ figure.height / 2 }}" r="22" fill="{{ figure.colours[figure.centre.kind] }}"/>
+<text class="centre" x="{{ figure.width / 2 }}" y="{{ figure.height / 2 + 42 }}" text-anchor="middle">{{ short(figure.centre.name, 30) }}</text>
+{% endif %}
+</svg>
+<p class="legend">{% for kind, colour in figure.colours.items() %}<span><i style="background:{{ colour }}"></i>{{ kind }}</span>{% endfor %}</p>
+{% endmacro %}
+
+{% macro crumbs(books) %}
+{% set tops, inner = trail(books) %}
+<div class="crumb"><a href="/">{{ wiki.title }}</a>
+{% if tops|length == 1 %} › <a href="{{ tops[0].href }}">{{ tops[0].name }}</a>{% for c in inner %} › <a href="{{ c.href }}">{{ c.name }}</a>{% endfor %}
+{% elif tops %} › in {{ tops|length }} collections: {% for c in tops %}<a href="{{ c.href }}">{{ c.name }}</a>{{ " · " if not loop.last }}{% endfor %}{% endif %}
+{{ caller() if caller }}</div>
+{% endmacro %}
+
+{% macro n(count, one, many) %}{{ "{:,}".format(count) }} {{ one if count == 1 else many }}{% endmacro %}
+
+{% macro book_list(books, opening) %}
+<ul class="booklist">
+{% for book in books %}
+<li><a href="{{ book.href }}">{{ book.title }}</a> <span class="note">{{ book.author or "author unknown" }}, {{ book.when }}</span>
+<p>{{ opening(book) }}</p></li>
+{% endfor %}
+</ul>
+{% endmacro %}

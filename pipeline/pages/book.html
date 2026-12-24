@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% import "parts.html" as part with context %}
+{% block header %}
+{{ part.crumbs([book]) }}
+<h1>{{ book.title }}</h1>
+<p class="facts-line">{{ book.author or "author unknown" }} · {{ book.when }} · {{ part.n(book.units|length, "section", "sections") }} · {{ part.n(people|length, "entity", "entities") }}</p>
+{% if book.source %}<p class="called">Text from {{ book.source if "github.com" in book.source else book.source|urlize }}.</p>{% endif %}
+{% endblock %}
+{% block body %}
+<main>
+<section class="model" id="summary"><h2>Summary {{ part.model() }}</h2><p class="lead">{{ abstract }}</p></section>
+<p><a class="button" href="{{ start.href }}">Start reading</a>{% if itself.page.books|length > 1 %} <a class="button quiet" href="{{ itself.page.href }}">{{ itself.page.name }} in other books</a>{% endif %}</p>
+{% if figure.dots|length > 2 %}
+<section id="figure"><h2>Who and what it is about</h2>{{ part.ring(figure) }}</section>
+{% endif %}
+<section id="sections"><h2>Contents</h2>
+<p class="note">Each heading opens the text. The lines under them are a model's summaries.</p>
+<ol class="sections">
+{% for unit in book.units %}
+<li{% if unit.unit_id not in summary %} class="unread"{% endif %}><a href="{{ unit.href }}">{{ short(unit.label, 140) }}</a>{% if unit.kind != "body" %} <span class="note">{{ unit.kind.replace("_", " ") }}</span>{% endif %}
+{% if unit.unit_id in summary %}<p>{{ summary[unit.unit_id] }}</p>{% endif %}</li>
+{% endfor %}
+</ol></section>
+{% if near %}
+<section id="near"><h2>Books that share the most with it</h2>
+<ul class="booklist">{% for other, count, pages in near %}
+<li><a href="{{ other.href }}">{{ other.title }}</a> <span class="note">{{ part.n(count, "shared entity", "shared entities") }}</span>
+<p class="chips">{% for page in pages %}<a href="{{ page.href }}">{{ page.name }}</a>{% endfor %}</p></li>
+{% endfor %}</ul></section>
+{% endif %}
+</main>
+<aside><div class="box">
+<h2>Entities</h2>
+<p class="note">Those the book says most about first.</p>
+<ul class="contents">
+{% for node in people %}
+{% if loop.index == 41 %}</ul><details class="rest"><summary>{{ part.n(people|length - 40, "more entity", "more entities") }}</summary><ul class="contents">{% endif %}
+<li><a href="{{ named(node).href }}">{{ node.name }}</a> <span class="note">{{ node.kind }}, {{ part.n(node.facts, "fact", "facts") }}{% if node.page.books|length > 1 %}, in {{ node.page.books|length }} books{% endif %}</span></li>
+{% endfor %}
+</ul>{% if people|length > 40 %}</details>{% endif %}
+</div></aside>
+{% endblock %}

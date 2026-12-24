@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% import "parts.html" as part with context %}
+{% block header %}
+<div class="crumb"><a href="/">{{ wiki.title }}</a></div><h1>Books</h1>
+<p class="facts-line">{{ part.n(wiki.books|length, "book", "books") }}, by collection, oldest first</p>
+{% endblock %}
+{% block body %}
+<main>
+<p class="note">The line under each title is the opening of a model's summary.</p>
+{% for c in wiki.tops %}
+<section id="c{{ c.collection_id }}"><h2><a href="{{ c.href }}">{{ c.name }}</a></h2>{{ part.book_list(c.books, opening) }}</section>
+{% endfor %}
+{% if alone %}<section id="alone"><h2>In no collection</h2>{{ part.book_list(alone, opening) }}</section>{% endif %}
+</main>
+<aside><div class="box"><h2>Collections</h2><ul class="contents">
+{% for c in wiki.tops %}<li><a href="#c{{ c.collection_id }}">{{ c.name }}</a> <span class="note">{{ c.books|length }}</span></li>{% endfor %}
+{% if alone %}<li><a href="#alone">In no collection</a> <span class="note">{{ alone|length }}</span></li>{% endif %}
+</ul></div></aside>
+{% endblock %}

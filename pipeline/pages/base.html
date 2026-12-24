@@ -1,0 +1,29 @@
+{% set asking = "Search a name or ask a question" if not inside else "Search only this book" if inside.units else "Search only this collection" %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}{% if title != wiki.title %} · {{ wiki.title }}{% endif %}</title>
+<link rel="stylesheet" href="/wiki.css">
+</head>
+<body>
+<nav class="top"><div class="inner">
+  <a class="brand" href="/">{{ wiki.title }}</a>
+  <a href="/#collections">Collections</a><a href="/books">Books</a><a href="/entities">Entities</a>
+  <form class="search" action="/search"><input type="search" name="q" placeholder="{{ asking }}" aria-label="{{ asking }}" value="{{ question or '' }}">
+  {% if inside %}<input type="hidden" name="in" value="{{ inside.key }}">{% endif %}</form>
+</div></nav>
+<header><div class="inner">
+{% block header %}<h1>{{ title }}</h1>{% endblock %}
+</div></header>
+<div class="wrap">
+{% block body %}{% endblock %}
+</div>
+<footer><div class="inner">
+  <p><span class="by">written by a model</span> marks a model's words. Quotations and the text of the books are <span class="by source">the source's own words</span>, and every quotation opens the book at its place.</p>
+  <p>Made with <a href="https://arxiv.org/abs/2612.33760">ThreadAtlas</a>.</p>
+</div></footer>
+<script src="/wiki.js"></script>
+</body>
+</html>

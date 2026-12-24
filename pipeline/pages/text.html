@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "parts.html" as part with context %}
+{% macro pager() %}
+<p class="pager">{% if before %}<a href="{{ before.href }}">← {{ short(before.label, 40) }}</a>{% else %}<span></span>{% endif %}{% if after %}<a href="{{ after.href }}">{{ short(after.label, 40) }} →</a>{% endif %}</p>
+{% endmacro %}
+{% block header %}
+{% call part.crumbs([book]) %} › <a href="{{ book.href }}">{{ book.title }}</a>{% endcall %}
+<h1>{{ short(unit.label, 140) }}</h1>
+<p class="facts-line">{{ book.author or "author unknown" }} · {{ book.when }} · section {{ unit.at + 1 }} of {{ book.units|length }}</p>
+{% endblock %}
+{% block body %}
+<main>
+{% if came %}<p class="came"><b>You came for this fact,</b> highlighted below: {{ part.sentence(came) }} {{ part.words() }}</p>{% endif %}
+{% if summary %}<p class="model" id="summary">{{ summary }} {{ part.model() }}</p>{% endif %}
+{% if facts %}
+<details class="part" id="facts"><summary>Facts read from this section {{ part.words() }} <span class="note">{{ facts|length }}. A marked passage in the text opens the facts read from it.</span></summary>
+<ol class="facts">{% for fact in facts %}<li><span>{{ part.sentence(fact.said) }}</span> <a class="go" href="{{ fact.href }}">find it</a></li>{% endfor %}</ol></details>
+{% endif %}
+{{ pager() }}
+<div class="text">{% for words, numbers, here in pieces %}{% if here and not (loop.previtem and loop.previtem[2]) %}<span id="here"></span>{% endif %}{% if numbers or here %}<mark class="{{ 'q' if numbers }}{{ ' here' if here }}"{% if numbers %} data-facts="{{ numbers|join(' ') }}"{% endif %}>{{ words }}</mark>{% else %}{{ words }}{% endif %}{% endfor %}</div>
+{{ pager() }}
+</main>
+<aside>
+{% if present %}<div class="box"><h2>In this section</h2><ul class="contents">{% for node in present[:30] %}<li><a href="{{ named(node).href }}">{{ node.name }}</a> <span class="note">{{ node.kind }}</span></li>{% endfor %}</ul></div>{% endif %}
+<div class="box"><h2>Contents</h2><ol class="contents toc">{% for other in book.units %}<li{% if other is sameas unit %} class="at"{% endif %}><a href="{{ other.href }}">{{ short(other.label, 70) }}</a></li>{% endfor %}</ol></div>
+</aside>
+<div id="pop" hidden></div>
+{% endblock %}

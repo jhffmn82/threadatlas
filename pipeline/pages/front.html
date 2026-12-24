@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% import "parts.html" as part with context %}
+{% block header %}
+<h1 class="title">{{ wiki.title }}</h1>
+<p class="tagline">A human-navigable knowledge graph grounded in source text</p>
+<form class="search big" action="/search"><input type="search" name="q" placeholder="Search a name or ask a question" aria-label="Search a name or ask a question"><button>Search</button></form>
+{% endblock %}
+{% block body %}
+<main class="full">
+<section id="abstract" class="model"><p class="lead">{{ wiki.front.abstract }} {{ part.model() }}</p></section>
+
+<section id="collections"><h2>Collections</h2>
+<p class="note">A model grouped the books by the entities they share, then named and described each group.</p>
+<div class="cards">{% for c, pages in tops %}
+<div class="card"><b><a href="{{ c.href }}">{{ c.name }}</a></b><span class="note">{{ part.n(c.books|length, "book", "books") }}</span><span>{{ c.abstract }}</span>
+<p class="chips">{% for page in pages %}<a href="{{ page.href }}">{{ page.name }}</a>{% endfor %}</p></div>
+{% endfor %}</div></section>
+
+<section id="timeline"><h2>The library by date</h2>
+<p class="note">Each dot is a book, placed when it was written. A retelling or a collection of folk tales is placed when it was first published.</p>
+<div class="scroll"><svg class="timeline" viewBox="0 0 {{ timeline.width }} {{ timeline.height }}" role="img" aria-label="The books by date and collection">
+{% for x, label in timeline.marks %}<line x1="{{ x|round(1) }}" x2="{{ x|round(1) }}" y1="4" y2="{{ timeline.height - 20 }}"/><text x="{{ x|round(1) }}" y="{{ timeline.height - 5 }}" text-anchor="middle">{{ label }}</text>{% endfor %}
+{% for row in timeline.rows %}
+<a href="{{ row.collection.href }}"><text class="row" x="{{ timeline.left - 20 }}" y="{{ row.top + timeline.row / 2 + 4 }}" text-anchor="end">{{ row.collection.name }}</text></a>
+{% for x, y, book in row.dots %}<a href="{{ book.href }}"><title>{{ book.title }}, {{ book.when }}</title><circle cx="{{ x|round(1) }}" cy="{{ y|round(1) }}" r="{{ timeline.dot }}"/></a>{% endfor %}
+{% endfor %}
+</svg></div></section>
+
+<section id="about"><h2>About this wiki</h2>
+<div class="tiles">{% for count, label, href in counts %}<{{ "a href=" ~ href if href else "div" }} class="tile"><b>{{ "{:,}".format(count) }}</b>{{ label }}</{{ "a" if href else "div" }}>{% endfor %}</div>
+<p>ThreadAtlas is an attempt to build a knowledge graph that can be verified and that keeps a person in the loop. A model organizes the documents into the graph you can walk here. In this design it is never the source of truth: the source text is.</p>
+<p>The paper: Justin Hoffman and Xing Fang, <a href="https://arxiv.org/abs/2612.33760">ThreadAtlas: A Provenance-Preserving Knowledge Graph Framework for Retrieval-Augmented Generation</a>, arXiv 2612.33760, 2026.</p></section>
+
+{% if followed %}
+<section id="follow"><h2>How to check a claim</h2>
+<ol class="steps">
+<li><b>A page.</b> <a href="{{ followed.page.href }}">{{ followed.page.name }}</a> has one page. It sets the accounts of {{ followed.page.books|length }} books side by side and merges none of them.</li>
+<li><b>A book's account.</b> <a href="{{ followed.node.href }}">{{ followed.node.text }} in {{ followed.book.title }}</a> has its own part of that page.</li>
+<li><b>A claim.</b> {{ part.sentence(followed.said) }}. {{ part.words() }}</li>
+<li><b>Its quotation.</b> <a class="quote" href="{{ followed.quote.href }}">“{{ followed.quote.text }}”</a> <span class="by source">the source's own words</span></li>
+<li><b>Its place.</b> The quotation opens {{ followed.quote.unit }}, with the passage highlighted in the full text, so you can judge it in context.</li>
+</ol></section>
+{% endif %}
+</main>
+{% endblock %}

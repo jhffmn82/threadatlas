@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% import "parts.html" as part with context %}
+{% block header %}
+<div class="crumb"><a href="/">{{ wiki.title }}</a> › <a href="/#collections">Collections</a>{% if collection.within %} › <a href="{{ collection.within.href }}">{{ collection.within.name }}</a>{% endif %}</div>
+<h1>{{ collection.name }}</h1>
+<p class="facts-line">{{ part.n(collection.books|length, "book", "books") }} · {{ part.n(found|length, "entity", "entities") }}</p>
+{% endblock %}
+{% block body %}
+<main>
+{% if collection.abstract %}<section class="model"><p class="lead">{{ collection.abstract }} {{ part.model() }}</p></section>{% endif %}
+{% if figure.dots|length > 2 %}<section><h2>What runs through these books</h2>{{ part.ring(figure) }}</section>{% endif %}
+<section><h2>Books</h2>
+<p class="note">Oldest first. The line under each is the opening of a model's summary.</p>
+{% for group in groups %}
+{% if group is not sameas collection %}<h3><a href="{{ group.href }}">{{ group.name }}</a></h3>{% endif %}
+{{ part.book_list(group.books, opening) }}
+{% endfor %}
+</section>
+</main>
+<aside><div class="box"><h2>Entities</h2>
+<p class="note">Those in the most of these books first.</p>
+<ul class="contents">{% for page, books, facts in found[:50] %}<li><a href="{{ page.href }}">{{ page.name }}</a> <span class="note">{{ page.kind }}, {{ part.n(books, "book", "books") }}</span></li>{% endfor %}</ul>
+{% if found|length > 50 %}<p><a href="/entities?in={{ collection.key }}">All {{ "{:,}".format(found|length) }}</a></p>{% endif %}
+</div></aside>
+{% endblock %}

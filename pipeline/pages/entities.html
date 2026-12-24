@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% import "parts.html" as part with context %}
+{% block header %}
+<div class="crumb"><a href="/">{{ wiki.title }}</a>{% if whole %} › <a href="/entities">Entities</a>{% endif %}</div><h1>{{ title }}</h1>
+<p class="facts-line">{% if whole %}{{ part.n(found|length, "entity", "entities") }}, by name{% else %}Every person, place, event and thing with a page: {{ "{:,}".format(wiki.pages|length) }}{% endif %}</p>
+{% endblock %}
+{% set within = "&in=" ~ inside.key if inside else "" %}
+{% block body %}
+<main class="full">
+<p class="jump">{% for letter, count in letters %}<a href="/entities?letter={{ letter }}{{ within }}">{{ letter|upper if letter != "0" else "Other" }}</a> {% endfor %}</p>
+<p class="chips">{% for kind, count in kinds %}<a href="/entities?kind={{ kind|urlencode }}{{ within }}">{{ kind }} <span class="note">{{ "{:,}".format(count) }}</span></a>{% endfor %}</p>
+{% if not whole %}<h2>In the most books</h2>{% endif %}
+<ul class="index">{% for page, books, facts in found %}<li><a href="{{ page.href }}">{{ page.name }}</a> <span class="note">{{ page.kind }}{% if books > 1 %}, {{ books }} books{% endif %}</span></li>{% endfor %}</ul>
+</main>
+{% endblock %}

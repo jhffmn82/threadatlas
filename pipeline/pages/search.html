@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% import "parts.html" as part with context %}
+{% block header %}
+<div class="crumb"><a href="/">{{ wiki.title }}</a></div><h1>{{ question or "Search" }}</h1>
+{% if question %}<p class="facts-line">{% if inside %}Only in <a href="{{ inside.href }}">{{ inside.title or inside.name }}</a>. <a href="/search?q={{ question|urlencode }}">Search every book</a>{% else %}In every book, or only in: {% for c in wiki.tops %}<a href="/search?q={{ question|urlencode }}&amp;in={{ c.key }}">{{ c.name }}</a>{{ " · " if not loop.last }}{% endfor %}{% endif %}</p>{% endif %}
+{% endblock %}
+{% block body %}
+<main class="full narrow">
+{% if pages %}<section><h2>Pages</h2><ul class="hits">{% for page, node, books in pages %}<li><a href="{{ named(node).href if inside and inside.units else page.href }}">{{ page.name }}</a> <span class="note">{{ page.kind }}, {% if inside and inside.units %}{{ part.n(node.facts, "fact", "facts") }}{% else %}in {{ part.n(books, "book", "books") }}{% endif %}{% if inside %} here{% endif %}</span></li>{% endfor %}</ul></section>{% endif %}
+{% if question %}<section><h2>What the books say</h2>
+{% if found %}<p class="note">Best first. The summaries and the facts are a model's words; the quotations are the source's own, and open the book.</p>{% else %}<p>Nothing was found.</p>{% endif %}
+{% for hit in found %}
+<article class="hit"><h3>{% if hit.node %}<a href="{{ hit.node.href }}">{{ hit.node.text }}</a> in {% endif %}<a href="{{ hit.book.href }}">{{ hit.book.title }}</a>{% if hit.unit %}, <a href="{{ hit.unit.href }}">{{ short(hit.unit.label, 80) }}</a>{% endif %} <span class="note">{{ hit.book.when }}</span></h3>
+{% if hit.text %}<p class="model">{{ hit.text }} {{ part.model() }}</p>{% endif %}
+{% if hit.passage %}<p><a class="quote" href="{{ hit.passage.href }}">“{{ hit.passage.text }}”</a></p>{% endif %}
+{% if hit.lines %}<ul class="pairs">{% for line in hit.lines[:4] %}<li>{{ part.sentence(line.said) }}{{ part.quotes(line.quotes, False) }}</li>{% endfor %}</ul>
+{% if hit.lines|length > 4 %}<details class="rest"><summary>{{ part.n(hit.lines|length - 4, "more fact", "more facts") }}</summary><ul class="pairs">{% for line in hit.lines[4:] %}<li>{{ part.sentence(line.said) }}{{ part.quotes(line.quotes, False) }}</li>{% endfor %}</ul></details>{% endif %}{% endif %}
+</article>
+{% endfor %}</section>
+{% else %}<p>Type a name to find its page, or a question to find what the books say.</p>{% endif %}
+</main>
+{% endblock %}
