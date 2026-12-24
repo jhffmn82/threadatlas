@@ -1,5 +1,6 @@
 """Step 2: every document's records to one store."""
 import collections
+import itertools
 import json
 import math
 import re
@@ -146,16 +147,18 @@ def names_of(entity):
             if any(c.isupper() or c.isdigit() for c in re.sub("^(the|a|an) ", "", name, flags=re.IGNORECASE))}
 
 
-def offer(entity, vector, graph, floor=0.80, most=5):
+def offer(key, entities, apart, graph, floor=0.80, most=5):
     """The parents an entity is judged against, likeliest first, each with its entity that was found: {parent: entity}.
     Those holding an entity of the same name come first, then those holding one at similarity `floor` or more, the
-    closer first in each."""
-    near = graph["vectors"][:len(graph["keys"])] @ vector
-    named = {row for name in names_of(entity) for row in graph["named"].get(name, ())}
+    closer first in each. A parent holding an entity it is `apart` from is left out."""
+    near = graph["vectors"][:len(graph["keys"])] @ graph["vectors"][graph["row"][key]]
+    named = {row for name in names_of(entities[key]) for row in graph["named"].get(name, ())}
     found = {}
     for row in sorted(named.union(numpy.nonzero(near >= floor)[0]), key=lambda row: (row in named, near[row]), reverse=True):
-        key = graph["keys"][row]
-        found.setdefault(graph["parent"][key], key)
+        other = graph["keys"][row]
+        parent = graph["parent"][other]
+        if parent and not any(frozenset((key, held)) in apart for held in graph["members"][parent]):
+            found.setdefault(parent, other)
         if len(found) == most:
             break
     return found
@@ -232,50 +235,57 @@ def ruled_apart(ingested, entities):
             for a in called.get((row["doc_id"], row["a"]), ()) for b in called.get((row["doc_id"], row["b"]), ()) if a != b}
 
 
+def settle(keys, docs, entities, apart, graph, model, chat_model, calls, route=codex):
+    """Put entities that have no parent under one: the one the judge picks, or a new one, which goes by its founder's id.
+    They are judged side by side against the parents that stand, a chat's by `chat_model`, and only then join them. Two
+    entities that are `apart` never share a parent: a shared name wins it, then the closer one, and the other is judged
+    again on the candidates it has left."""
+    target, given = {}, {}
+
+    def barred(key, parent):
+        return any(frozenset((key, other)) in apart for other in given.get(parent, ()))
+
+    waiting = {key: offer(key, entities, apart, graph) for key in keys}
+    while waiting := {key: found for key, found in waiting.items() if found}:
+        said = run_all(lambda key: judge(key, waiting[key], entities, docs, graph,
+                                         chat_model if docs[key[0]]["chat"] else model, calls, route), waiting)
+        matched, again = [], []
+        for (key, found), (parent, reason) in zip(waiting.items(), said):
+            graph["ledger"].append({"entity": key, "offered": list(found), "parent": parent, "reason": reason})
+            if parent:
+                other = found[parent]
+                matched.append((bool(names_of(entities[key]) & names_of(entities[other])),
+                                float(graph["vectors"][graph["row"][key]] @ graph["vectors"][graph["row"][other]]), key, parent))
+        for _, _, key, parent in sorted(matched, reverse=True):
+            if barred(key, parent):
+                again.append(key)
+            else:
+                target[key] = parent
+                given.setdefault(parent, []).append(key)
+        waiting = {key: {parent: other for parent, other in waiting[key].items() if not barred(key, parent)} for key in again}
+    for key in keys:
+        graph["parent"][key] = target.get(key, key)
+        graph["members"].setdefault(graph["parent"][key], []).append(key)
+
+
 def place(docs, entities, apart, model, chat_model, calls, route=codex):
-    """The graph, with every entity under a parent. Documents go one at a time, oldest first: a document's entities are
-    judged side by side against the parents that stand, a chat's by `chat_model`, and only then join the graph. An
-    entity with no match founds a parent, which goes by its founder's id. Two entities that are `apart` never share a
-    parent: a shared name wins it, then the closer one, and the other is judged again on the candidates it has left."""
+    """The graph, with every entity under a parent. Documents go one at a time, oldest first, and a document's entities
+    are settled together."""
     graph = {"vectors": numpy.zeros((len(entities), 384), numpy.float32), "keys": [], "row": {}, "parent": {}, "members": {},
              "named": {}, "ledger": []}
     groups = {}
     for key in entities:
         groups.setdefault(key[0], []).append(key)
     for doc_id in sorted(groups, key=lambda d: (year(docs[d]["occurred_at"]), docs[d]["occurred_at"] or "")):
-        keys, target, given = groups[doc_id], {}, {}
-
-        def barred(key, parent):
-            return any(frozenset((key, other)) in apart for other in given.get(parent, ()))
-
-        vectors = dict(zip(keys, embed([about(entities[key], docs[doc_id]) for key in keys])))
-        waiting = {key: offer(entities[key], vectors[key], graph) for key in keys}
-        while waiting := {key: found for key, found in waiting.items() if found}:
-            said = run_all(lambda key: judge(key, waiting[key], entities, docs, graph,
-                                             chat_model if docs[doc_id]["chat"] else model, calls, route), waiting)
-            matched, again = [], []
-            for (key, found), (parent, reason) in zip(waiting.items(), said):
-                graph["ledger"].append({"entity": key, "offered": list(found), "parent": parent, "reason": reason})
-                if parent:
-                    other = found[parent]
-                    matched.append((bool(names_of(entities[key]) & names_of(entities[other])),
-                                    float(vectors[key] @ graph["vectors"][graph["row"][other]]), key, parent))
-            for _, _, key, parent in sorted(matched, reverse=True):
-                if barred(key, parent):
-                    again.append(key)
-                else:
-                    target[key] = parent
-                    given.setdefault(parent, []).append(key)
-            waiting = {key: {parent: other for parent, other in waiting[key].items() if not barred(key, parent)} for key in again}
-        for key in keys:
-            row, parent = len(graph["keys"]), target.get(key, key)
-            graph["vectors"][row] = vectors[key]
+        for key, vector in zip(groups[doc_id], embed([about(entities[key], docs[doc_id]) for key in groups[doc_id]])):
+            row = len(graph["keys"])
+            graph["vectors"][row] = vector
             graph["keys"].append(key)
             graph["row"][key] = row
-            graph["parent"][key] = parent
-            graph["members"].setdefault(parent, []).append(key)
+            graph["parent"][key] = None
             for name in names_of(entities[key]):
                 graph["named"].setdefault(name, []).append(row)
+        settle(groups[doc_id], docs, entities, apart, graph, model, chat_model, calls, route)
     return graph
 
 
@@ -330,41 +340,65 @@ def join(docs, entities, apart, graph, others_of, model, chat_model, calls, rout
             members[first] += members.pop(second)
 
 
-def describe(docs, entities, graph, model, calls, route=codex, most=20):
-    """Every parent written out: {parent: {name, kind, lines}}, with a line for each entity on its part in its document,
-    those with the most facts first. A parent of one is copied from it. The rest go to the model, `most` entities to a
-    call, and a parent's first call gives its name, one its entities carry, and its kind."""
-    written, jobs = {}, []
-    for parent, members in graph["members"].items():
-        keys = sorted(members, key=lambda key: (-len(entities[key]["facts"]), key))
-        e = entities[keys[0]]
-        written[parent] = {"name": e["name"], "kind": e["kind"], "lines": []}
-        if len(keys) == 1:
-            own = e["abstract"] or "; ".join(e["facts"][:12]) or e["name"]
-            written[parent]["lines"].append((keys[0], f"In {called(docs[keys[0][0]])}: {own}"))
-        else:
-            jobs += [(parent, keys[n:n + most]) for n in range(0, len(keys), most)]
-
-    def write(job):
-        keys = job[1]
-        names = sorted({name for key in keys for name in entities[key]["names"] + entities[key]["forms"]})
+def write(keys, docs, entities, model, calls, route=codex, most=20):
+    """(page, strays) of a parent, from its entities. The page is its name, one its entities carry, its kind, and a line for
+    each entity on its part in its document, those with the most facts first. A stray is an entity the model finds to be
+    another thing than the parent, with its reason: {entity: reason}. A parent of one is copied from it. The model is
+    shown `most` entities a call, and from the second call on it is told the name and kind the first one gave."""
+    keys = sorted(keys, key=lambda key: (-len(entities[key]["facts"]), key))
+    e = entities[keys[0]]
+    if len(keys) == 1:
+        own = e["abstract"] or "; ".join(e["facts"][:12]) or e["name"]
+        return {"name": e["name"], "kind": e["kind"], "lines": [(keys[0], f"In {called(docs[keys[0][0]])}: {own}")]}, {}
+    page, strays = None, {}
+    for part in (keys[n:n + most] for n in range(0, len(keys), most)):
+        names = sorted({name for key in part for name in entities[key]["names"] + entities[key]["forms"]})
         instances = "\n\n".join(f"[{n}] {about(entities[key], docs[key[0]])}\ndocument: {called(docs[key[0]])}"
-                                for n, key in enumerate(keys, 1))
-        return ask(f"""A global entity is described by its instances, the entities that documents hold of it. Below are the instances of one global entity, numbered. Give it a name and a kind, and write one line per instance saying what part that instance played in its document. The name must be one the instances actually use (a name or an alias listed below), the one a reader would look for first. The kind is one or two words. Each line says only what that instance's description says, in the third person, naming the document.
+                                for n, key in enumerate(part, 1))
+        known = f" Others of its instances gave it the name {page['name']} and the kind {page['kind']}." if page else ""
+        reply = ask(f"""A global entity is described by its instances, the entities that documents hold of it. Below are the instances of one global entity, numbered.{known} Give it a name and a kind, and write one line per instance saying what part that instance played in its document. The name must be one the instances actually use (a name or an alias listed below), the one a reader would look for first. The kind is one or two words. Each line says only what that instance's description says, in the third person, naming the document.
+
+The instances were matched one at a time, so some may be here by mistake. The global entity is the one thing that most of them are. List as strays the instances that are something else: another person, place, thing or concept, with a life, a role or features of its own. One thing often goes by different names in different languages and traditions, and documents often disagree about it: neither makes an instance a stray. Someone dead, disguised or changed into another form is still the same one, and an instance that is a whole document is one thing with the work it holds. Some of the instances may together be a second thing, with a name and a story that the rest do not have: those are all strays, even when a document says that the two are one.
 
 {instances}
 
-Reply with a JSON object: {{"name": "<name>", "kind": "<kind>", "lines": [<{len(keys)} strings, one per instance, in order>]}}.""",
-                   {"type": "object", "required": ["name", "kind", "lines"], "properties": {
-                       "name": {"type": "string", "enum": names}, "kind": {"type": "string"},
-                       "lines": {"type": "array", "items": {"type": "string"}}}},
-                   "describe", model, "low", calls, route)
+Reply with a JSON object: {{"name": "<name>", "kind": "<kind>", "lines": [<{len(part)} strings, one per instance, in order>], "strays": [{{"instance": <its number>, "reason": "<one sentence>"}}]}}.""",
+                    {"type": "object", "required": ["name", "kind", "lines", "strays"], "properties": {
+                        "name": {"type": "string", "enum": names}, "kind": {"type": "string"},
+                        "lines": {"type": "array", "items": {"type": "string"}},
+                        "strays": {"type": "array", "items": {"type": "object", "required": ["instance", "reason"], "properties": {
+                            "instance": {"type": "integer", "enum": list(range(1, len(part) + 1))}, "reason": {"type": "string"}}}}}},
+                    "describe", model, "low", calls, route)
+        page = page or {"name": reply["name"], "kind": reply["kind"], "lines": []}
+        page["lines"] += zip(part, reply["lines"])
+        strays |= {part[stray["instance"] - 1]: stray["reason"] for stray in reply["strays"]}
+    return page, strays
 
-    for (parent, keys), reply in zip(jobs, run_all(write, jobs)):
-        if not written[parent]["lines"]:
-            written[parent].update(name=reply["name"], kind=reply["kind"])
-        written[parent]["lines"] += zip(keys, reply["lines"])
-    return written
+
+def describe(docs, entities, apart, graph, model, light, calls, route=codex):
+    """Every parent written out: {parent: page}. The strays the writing finds leave their parent, are `apart` from what
+    stays in it, and are settled again, one of each parent at a time. The parents that lost or gained an entity are
+    written again, until there are no strays."""
+    parent, members, pages, waiting = graph["parent"], graph["members"], {}, list(graph["members"])
+    while waiting:
+        queues, changed = [], {}
+        for old, (page, strays) in zip(waiting, run_all(lambda p: write(members[p], docs, entities, model, calls, route), waiting)):
+            pages[old] = page
+            if strays:
+                graph["ledger"] += [{"entity": key, "offered": [old], "parent": None, "reason": reason} for key, reason in strays.items()]
+                stay = [key for key in members.pop(old) if key not in strays]
+                apart |= {frozenset((key, other)) for key in strays for other in stay}
+                del pages[old]
+                members[stay[0]] = stay
+                parent.update(dict.fromkeys(stay, stay[0]) | dict.fromkeys(strays))
+                changed[stay[0]] = True
+                queues.append(list(strays))
+        for turn in itertools.zip_longest(*queues):
+            keys = [key for key in turn if key]
+            settle(keys, docs, entities, apart, graph, model, light, calls, route)
+            changed |= {parent[key]: True for key in keys}
+        waiting = list(changed)
+    return pages
 
 
 def save(db, docs, entities, written):
@@ -600,7 +634,7 @@ def merge(extracted, ingested, out, model, light, calls, route=codex, embedding=
     apart = ruled_apart(ingested, entities)
     graph = place(docs, entities, apart, model, light, calls, route)
     join(docs, entities, apart, graph, other_names(entities, graph, light, calls, route), model, light, calls, route)
-    save(db, docs, entities, describe(docs, entities, graph, light, calls, route))
+    save(db, docs, entities, describe(docs, entities, apart, graph, model, light, calls, route))
     catalogue(db, docs, shelve(db, docs, entities, graph, model, calls, route), model, calls, route)
     write_records(out, [{"record": "verdict", **row} for row in graph["ledger"]])
     chunk(db, extracted)
