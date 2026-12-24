@@ -132,7 +132,9 @@ Global merge, in `merge.py`:
 6. `other_names`: the light model gives the other names each parent goes by, 40 parents to a call.
 7. `join`: parents that share a name, or where one holds another name of the other, and that have not been compared are
    judged a pair a call, and united when they are one thing.
-8. `describe`: a parent's name, its kind and a line for each of its entities.
+8. `describe`: a parent's name, its kind and a line for each of its entities. The same call names the entities that are
+   something else: they leave, are judged again, and never share a parent with the ones that stayed. A parent that lost
+   or gained an entity is written again, until none leaves.
 9. `save`: the parents, and each entity's link to its parent. A person whose chats were read is one parent.
 10. `weigh`: how much of a book or paper each parent is, which says how related two of them are.
 11. `belongs`: one call shows a book or paper with up to five bodies of work and picks one or none.
@@ -154,6 +156,8 @@ Where it differs from V1:
 - An "is a" fact never unites two entities; V1 put such a pair to the judge.
 - Two entities the ingestor's judge called different never share a parent; V1 did not check.
 - `describe` has the model write every entity's line; V1 stopped at a parent's first twenty.
+- An entity matched by mistake is taken out when its parent is written; V1 never undid a match.
+- The judge's model writes the parents, because the light one left Isis with Demeter; V1 used the light one.
 - A chunk stays inside one unit and carries its id; V1 cut across the whole document.
 - Sentences are cut with the shared `sentences`; V1 had its own rule.
 - `belongs` shows every body in one call, by its works' titles; V1 took a call for each, and showed its name and
