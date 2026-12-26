@@ -61,7 +61,7 @@ def entities(doc, unit, around, model, calls, route):
     listed = ask_list(f"""TEXT ({unit['label']}):
 {text}
 
-Above is one unit of a longer document. Identify the entities it involves: anything that acts, is acted upon, or is discussed in its own right, plus anything named, however briefly mentioned.
+Above is one unit of a longer document. Identify the entities it involves: anything that acts, is acted upon, or is discussed in its own right, ideas as well as people and things, plus anything named, however briefly mentioned.
 
 Return JSON {{"entities": [{{"name", "named", "kind", "salience", "surface_forms"}}]}} where:
 - name: for a named entity, the fullest name the text uses; for an unnamed one, a head word plus a parenthetical anchoring it to a named entity, like "car (Sam's car)"
