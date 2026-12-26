@@ -415,16 +415,59 @@ def dossier(members):
         f"text: {' / '.join(l['passage'] for l in sorted(members, key=lambda l: l['ui'])[:3])}"])
 
 
-def reconcile(read, similar_enough, max_tries, pairs_per_call, model, calls, route):
-    """(entities, ledger): a document's entities, joined from its units' entities. `read` is
-    each unit with the entities and the facts read from it. Named entities with one name and one kind
-    are joined with no judge. After that a pair is offered to the judge when one side is major and the
-    name of one is the other's name or surface form, or the two names share a word and their embeddings
-    are `similar_enough`. What an entity is said to be never offers a pair. Pairs go strongest first,
-    each group in one pair a round, `pairs_per_call` to a call, and a unit entity in at most `max_tries`
-    of them. `same` joins two groups; any other answer keeps them apart until the last look, and so does
-    holding entities of one unit. The last look asks once about each two major groups that share a name and
-    were not judged as they now stand. The ledger has a row for each decision."""
+NAMESAKES_SHAPE = {"type": "object", "required": ["groups", "reason"], "properties": {
+    "groups": {"type": "array", "items": {"type": "array"}}, "reason": {"type": "string"}}}
+
+
+def namesakes(locals_, call_chars, model, calls, route):
+    """[(groups, reason)]: for each name that named entities of two or more units share, those entities in
+    one group for each thing the judge finds under the name. It sees all of a name's together, whatever
+    their kinds, and a call holds as many names as have up to `call_chars` characters of entries. One the
+    judge leaves out is in no group."""
+    named, batches, size = {}, [], 0
+    for l in locals_:
+        if l["named"]:
+            named.setdefault(norm(l["name"]), []).append(l)
+    for its in named.values():
+        if len(its) > 1:
+            entries = "\n\n".join(f"ENTRY {k}\n{dossier([l])}" for k, l in enumerate(its, 1))
+            if not batches or size + len(entries) > call_chars:
+                batches.append([])
+                size = 0
+            batches[-1].append((its, entries))
+            size += len(entries)
+
+    def sort(batch):
+        """The groups and the reason for each name of one call."""
+        listing = "\n\n".join(f"NAME {n}: {its[0]['name']}\n\n{entries}" for n, (its, entries) in enumerate(batch, 1))
+        numbers = [str(n) for n in range(1, len(batch) + 1)]
+        reply = ask(f"""Below are names that several units of one document use, each with a numbered entry from every unit that uses it. The entries under a name may be about one thing or about namesakes. For each name, sort its entries into groups, one group for each individual thing. Weigh what each is said to be, its facts, the text around one mention of it and, above all, who and what it relates to. Kinds are per-unit guesses and often differ for the same thing.
+
+Return JSON {{"1": {{"groups": [[entry numbers], ...], "reason": "one sentence"}}, ...}}, with every name under its number and each entry in exactly one group.
+
+{listing}""",
+                    {"type": "object", "required": numbers, "properties": dict.fromkeys(numbers, NAMESAKES_SHAPE)},
+                    "namesakes", model, "medium", calls, route)
+        out = []
+        for n, (its, _) in zip(numbers, batch):
+            left = dict(enumerate(its, 1))
+            groups = [[left.pop(k) for k in numbered(group, len(its)) if k in left] for group in reply[n]["groups"]]
+            out.append(([g for g in groups if g], reply[n]["reason"]))
+        return out
+
+    return [name for names in run_all(sort, batches) for name in names]
+
+
+def reconcile(read, call_chars, similar_enough, max_tries, pairs_per_call, model, calls, route):
+    """(entities, ledger): a document's entities, joined from its units' entities. `read` is each unit
+    with the entities and the facts read from it. Named entities with one name are first joined, or kept
+    apart, as `namesakes` sorts them. After that a pair is offered to the judge when one side is major and
+    the name of one is the other's name or surface form, or the two names share a word and their
+    embeddings are `similar_enough`. What an entity is said to be never offers a pair. Pairs go strongest
+    first, each group in one pair a round, `pairs_per_call` to a call, and a unit entity in at most
+    `max_tries` of them. `same` joins two groups; any other answer keeps them apart until the last look,
+    and so does holding entities of one unit. The last look asks once about each two major groups that
+    share a name and were not judged as they now stand. The ledger has a row for each decision."""
     locals_ = []
     for unit, listed, stated in read:
         for e in listed:
@@ -483,18 +526,14 @@ Return JSON {{"verdicts": [{{"pair": n, "verdict": "same" | "different", "reason
                     ruled_apart[frozenset((a, b))] = len(members[a]) + len(members[b])
                 row(a, b, verdict, how, reason)
 
-    first_named = {}
-    for l in locals_:
-        if l["named"]:
-            first = first_named.setdefault((norm(l["name"]), l["kind"]), l)
-            if first is l:
-                continue
-            if first["is_a"] and l["is_a"] and not set(first["is_a"]) & set(l["is_a"]):
-                row(first["id"], l["id"], "unsure", "same_name_conflicting_is_a",
-                    f"both named {l['name']!r} but {first['is_a'][:2]} against {l['is_a'][:2]}: the judge decides")
-            else:
-                parent[root(l["id"])] = root(first["id"])
-                row(first["id"], l["id"], "same", "same_name", f"both named {l['name']!r}, both {l['kind']}")
+    for things, reason in namesakes(locals_, call_chars, model, calls, route):
+        for n, its in enumerate(things):
+            for l in its[1:]:
+                parent[l["id"]] = its[0]["id"]
+                row(its[0]["id"], l["id"], "same", "same_name", reason)
+            for other in things[:n]:
+                ruled_apart[frozenset((other[0]["id"], its[0]["id"]))] = len(other) + len(its)
+                row(other[0]["id"], its[0]["id"], "different", "same_name", reason)
 
     tried = [0] * len(locals_)
     while True:
@@ -845,7 +884,8 @@ def write(doc, excluded, read, told, lost, entities, abstract, claimed, flagged,
 
 
 def ingest(doc, reader, judge, calls, route, skip_words=500, fact_words=500, chat_chars=40000, around=40,
-           similar_enough=0.35, max_tries=5, pairs_per_call=10, abstract_words=400, min_facts=4, facts_per_check=60):
+           sort_chars=15000, similar_enough=0.35, max_tries=5, pairs_per_call=10, abstract_words=400, min_facts=4,
+           facts_per_check=60):
     """One document's records, start to finish. The model `reader` reads the text and checks the facts; the
     model `judge` joins entities and writes the abstracts and the claims. A chat is read over all its turns
     at once, its abstract is its reading's summary, and it gets no claims. In any other document the units
@@ -871,7 +911,7 @@ def ingest(doc, reader, judge, calls, route, skip_words=500, fact_words=500, cha
 
         readings = run_all(one, units)
         read, told, lost = [r for r, _, _ in readings], [t for _, t, _ in readings], [x for _, _, left in readings for x in left]
-        merged, ledger = reconcile(read, similar_enough, max_tries, pairs_per_call, judge, calls, route)
+        merged, ledger = reconcile(read, sort_chars, similar_enough, max_tries, pairs_per_call, judge, calls, route)
         abstract, merged = abstracts(read, told, merged, abstract_words, judge, calls, route)
         claimed = claims(read, merged, min_facts, judge, calls, route)
     flagged, reworded, dropped = verify(read, merged, claimed, chat, facts_per_check, reader, calls, route)
