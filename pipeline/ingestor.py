@@ -583,14 +583,15 @@ ENTITY_ABSTRACT_SHAPE = {"type": "object", "required": ["summary", "kind"], "pro
     "summary": {"type": "string"}, "kind": {"type": "string"}}}
 
 
-def abstracts(read, told, entities, cap, model, calls, route):
+def abstracts(read, told, entities, cap, call_chars, model, calls, route):
     """(abstract, entities): the document's abstract, and its entities, each with one kind, its cells and
     its abstract. `read` is each unit with its entities and facts, `told` each unit with its summary and
     cells. The document's abstract is one call over the units' summaries, or the summary itself when
     there is one. An entity's records are its distinct facts and its cells; a major with none becomes
-    minor. A major with more than two records gets its abstract and its kind from one call; with two or
-    fewer, the records are its abstract. In a document of one unit a major's cells are its abstract,
-    with no call. With no call, an entity's kind is its units' most common one."""
+    minor. A major with more than two records gets its abstract and its kind from a call, which holds as
+    many entities as have up to `call_chars` characters of records together; with two or fewer, the
+    records are its abstract. In a document of one unit a major's cells are its abstract, with no call.
+    With no call, an entity's kind is its units' most common one."""
     newline = "\n"
     summaries = [f"[{unit['label']}] {summary}" for unit, summary, _ in told if summary]
     if len(summaries) > 1:
@@ -614,31 +615,46 @@ RECORDS:
         for c in cells:
             cells_of.setdefault(index_of[(unit["position"], c["entity"])], []).append((unit["label"], c["text"]))
 
-    def one(e):
-        """(abstract, kind) of a major entity; the kind None when no call is made."""
-        facts, cells = list(dict.fromkeys(facts_of.get(e["index"], []))), cells_of.get(e["index"], [])
-        if len(read) == 1:
-            return " ".join(text for _, text in cells) or (" ".join(facts) if len(facts) <= 2 else None), None
-        if len(facts) + len(cells) <= 2:
-            return " ".join(facts + [text for _, text in cells]), None
-        reply = ask(f"""Below are the records of one entity, {e['name']}, in reading order. Reading the units one at a time, we called it {', '.join(e['kinds'])}.
+    def write_up(batch):
+        """The abstract and the kind of each entity of one call."""
+        listing = "\n\n".join(
+            f"ENTITY {n}: {e['name']}\nReading the units one at a time, we called it {', '.join(e['kinds'])}.\nRECORDS:\n{records}"
+            for n, (e, records) in enumerate(batch, 1))
+        numbers = [str(n) for n in range(1, len(batch) + 1)]
+        reply = ask(f"""Below are entities of one document, each with its own records, in reading order.
 
-Write one summary of the whole in at most {cap} words: what it is, what matters most about it, and how it unfolds from beginning to end. Ground every statement only in these records; use no outside knowledge and no name that does not appear below.
+For each entity, write one summary of the whole in at most {cap} words: what it is, what matters most about it, and how it unfolds from beginning to end. Ground every statement only in that entity's own records; use no outside knowledge and no name that does not appear in them.
 
 Then give its kind, as one lowercase word.
 
-Return JSON {{"summary": "...", "kind": "..."}}
+Return JSON {{"1": {{"summary": "...", "kind": "..."}}, ...}}, with every entity under its number.
 
-RECORDS:
-{newline.join(facts + [f"[{label}] {text}" for label, text in cells])}""",
-                    ENTITY_ABSTRACT_SHAPE, "entity_abstract", model, "low", calls, route)
-        return " ".join(reply["summary"].split()) or None, reply["kind"].strip().lower() or None
+{listing}""",
+                    {"type": "object", "required": numbers, "properties": dict.fromkeys(numbers, ENTITY_ABSTRACT_SHAPE)},
+                    "entity_abstract", model, "low", calls, route)
+        return [(" ".join(reply[n]["summary"].split()) or None, reply[n]["kind"].strip().lower()) for n in numbers]
 
     out = [{**e, "major": e["major"] and (e["index"] in facts_of or e["index"] in cells_of), "kind": e["kinds"][0], "abstract": None,
             "cells": [f"[{label}] {text}" for label, text in cells_of.get(e["index"], [])]} for e in entities]
-    majors = [e for e in out if e["major"]]
-    for e, (text, kind) in zip(majors, run_all(one, majors)):
-        e["abstract"], e["kind"] = text, kind or e["kind"]
+    batches, size = [], 0
+    for e in out:
+        if not e["major"]:
+            continue
+        facts, texts = list(dict.fromkeys(facts_of.get(e["index"], []))), [text for _, text in cells_of.get(e["index"], [])]
+        if len(read) == 1:
+            e["abstract"] = " ".join(texts) or (" ".join(facts) if len(facts) <= 2 else None)
+        elif len(facts) + len(texts) <= 2:
+            e["abstract"] = " ".join(facts + texts)
+        else:
+            records = newline.join(facts + e["cells"])
+            if not batches or size + len(records) > call_chars:
+                batches.append([])
+                size = 0
+            batches[-1].append((e, records))
+            size += len(records)
+    for batch, written in zip(batches, run_all(write_up, batches)):
+        for (e, _), (text, kind) in zip(batch, written):
+            e["abstract"], e["kind"] = text, kind or e["kind"]
     return abstract, out
 
 
@@ -884,8 +900,8 @@ def write(doc, excluded, read, told, lost, entities, abstract, claimed, flagged,
 
 
 def ingest(doc, reader, judge, calls, route, skip_words=500, fact_words=500, chat_chars=40000, around=40,
-           sort_chars=15000, similar_enough=0.35, max_tries=5, pairs_per_call=10, abstract_words=400, min_facts=4,
-           facts_per_check=60):
+           sort_chars=15000, similar_enough=0.35, max_tries=5, pairs_per_call=10, abstract_words=400,
+           abstract_chars=6000, min_facts=4, facts_per_check=60):
     """One document's records, start to finish. The model `reader` reads the text and checks the facts; the
     model `judge` joins entities and writes the abstracts and the claims. A chat is read over all its turns
     at once, its abstract is its reading's summary, and it gets no claims. In any other document the units
@@ -912,7 +928,7 @@ def ingest(doc, reader, judge, calls, route, skip_words=500, fact_words=500, cha
         readings = run_all(one, units)
         read, told, lost = [r for r, _, _ in readings], [t for _, t, _ in readings], [x for _, _, left in readings for x in left]
         merged, ledger = reconcile(read, sort_chars, similar_enough, max_tries, pairs_per_call, judge, calls, route)
-        abstract, merged = abstracts(read, told, merged, abstract_words, judge, calls, route)
+        abstract, merged = abstracts(read, told, merged, abstract_words, abstract_chars, judge, calls, route)
         claimed = claims(read, merged, min_facts, judge, calls, route)
     flagged, reworded, dropped = verify(read, merged, claimed, chat, facts_per_check, reader, calls, route)
     return write(doc, excluded, read, told, lost, merged, abstract, claimed, flagged, reworded, dropped, ledger, chat)
