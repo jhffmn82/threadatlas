@@ -17,12 +17,12 @@
 {% endfor %}</div></section>
 
 <section id="timeline"><h2>The library by date</h2>
-<p class="note">Each dot is a book, placed when it was written. A retelling or a collection of folk tales is placed when it was first published.</p>
+<p class="note">Each dot is a book, or several begun in one half century: the larger the dot, the more books.</p>
 <div class="scroll"><svg class="timeline" viewBox="0 0 {{ timeline.width }} {{ timeline.height }}" role="img" aria-label="The books by date and collection">
 {% for x, label in timeline.marks %}<line x1="{{ x|round(1) }}" x2="{{ x|round(1) }}" y1="4" y2="{{ timeline.height - 20 }}"/><text x="{{ x|round(1) }}" y="{{ timeline.height - 5 }}" text-anchor="middle">{{ label }}</text>{% endfor %}
 {% for row in timeline.rows %}
-<a href="{{ row.collection.href }}"><text class="row" x="{{ timeline.left - 20 }}" y="{{ row.top + timeline.row / 2 + 4 }}" text-anchor="end">{{ row.collection.name }}</text></a>
-{% for x, y, book in row.dots %}<a href="{{ book.href }}"><title>{{ book.title }}, {{ book.when }}</title><circle cx="{{ x|round(1) }}" cy="{{ y|round(1) }}" r="{{ timeline.dot }}"/></a>{% endfor %}
+<a href="{{ row.collection.href }}"><text class="row" x="{{ timeline.left - 24 }}" y="{{ row.y + 4 }}" text-anchor="end">{{ row.collection.name }}</text></a>
+{% for x, r, books in row.dots %}<a href="{{ books[0].href if books|length == 1 else row.collection.href }}"><title>{% for book in books[:6] %}{{ book.title }}, {{ book.when }}{{ "; " if not loop.last }}{% endfor %}{% if books|length > 6 %}; and {{ books|length - 6 }} more{% endif %}</title><circle cx="{{ x|round(1) }}" cy="{{ row.y }}" r="{{ r|round(1) }}"/></a>{% endfor %}
 {% endfor %}
 </svg></div></section>
 

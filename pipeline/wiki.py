@@ -64,7 +64,8 @@ def slug(name):
 def open_wiki(folder, extracted, front, sources, title):
     """The store in `folder` ready to be read as pages: its books, units, entities, pages and collections in memory, and
     its facts and texts to be looked up. A page is a parent of the store. `linked` is, for each two pages, the facts that
-    name both. `names` is the pages by every name a book gives them, and `tops` the collections inside no other.
+    name both. `names` is the pages by every name a book gives them, `ideas` by the names without a capital, and `tops`
+    the collections inside no other.
     `sources` gives where each file came from, and `front` is what a model wrote for the front page."""
     db = sqlite3.connect(f"file:{Path(folder, 'threadatlas.sqlite').as_posix()}?mode=ro", uri=True, check_same_thread=False)
     db.row_factory = sqlite3.Row
@@ -72,7 +73,7 @@ def open_wiki(folder, extracted, front, sources, title):
     store = searcher.submit(open_store, folder, extracted).result()
     wiki = {"db": db, "turn": threading.Lock(), "title": title, "front": front, "searcher": searcher, "store": store,
             "texts": store["texts"], "bounds": store["bounds"], "books": {}, "units": {}, "nodes": {}, "pages": {}, "collections": {},
-            "names": collections.defaultdict(dict)}
+            "names": collections.defaultdict(dict), "ideas": collections.defaultdict(dict)}
     for row in sorted(rows(wiki, "select * from document"), key=lambda r: (years(r["occurred_at"]) or [9999], r["title"])):
         wiki["books"][row["doc_id"][:8]] = {
             "key": row["doc_id"][:8], "doc_id": row["doc_id"], "title": row["title"], "author": row["author"],
@@ -99,8 +100,8 @@ def open_wiki(folder, extracted, front, sources, title):
         page["facts"] = sum(node["facts"] for node in page["members"])
         page["href"] = address(page["members"][0])
         for name in {page["name"], *(node["name"] for node in page["members"])}:
-            if re.search(r"[^\W\d_]", name) and name != name.lower():
-                wiki["names"][" ".join(re.findall(r"\w+", name.lower()))][page["parent_id"]] = page
+            if re.search(r"[^\W\d_]", name):
+                wiki["ideas" if name == name.lower() else "names"][" ".join(re.findall(r"\w+", name.lower()))][page["parent_id"]] = page
     for row in rows(wiki, "select doc_id, fact_id, subject, predicate, object from fact where object_is_node and quote is not null"):
         a, b = wiki["nodes"][row["subject"]]["page"], wiki["nodes"][row["object"]]["page"]
         if a is not b:
@@ -418,13 +419,16 @@ def entities_page(wiki, asked):
 
 def pages_named(wiki, question, books, most=6):
     """(page, its first entity in these books, how many of them it is in) for the pages whose name, or whose name in some
-    book, is in the question; the longest names first, then the widest."""
+    book, is in the question; the longest names first, then the widest. A name without a capital, as "king" or "honor",
+    counts only when it is the whole question."""
     keys = {book["key"] for book in books}
     words = re.findall(r"\w+", question.lower())
     asked = {" ".join(words[i:j]) for i in range(len(words)) for j in range(i + 1, min(i + 7, len(words) + 1))}
+    named_so = {name: wiki["names"][name] for name in asked & wiki["names"].keys()}
+    named_so[" ".join(words)] = {**wiki["names"].get(" ".join(words), {}), **wiki["ideas"].get(" ".join(words), {})}
     found = {}
-    for name in sorted(asked & wiki["names"].keys(), key=lambda name: (-len(name.split()), name)):
-        held = [(page, [node for node in page["members"] if node["book"]["key"] in keys]) for page in wiki["names"][name].values()]
+    for name in sorted(named_so, key=lambda name: (-len(name.split()), name)):
+        held = [(page, [node for node in page["members"] if node["book"]["key"] in keys]) for page in named_so[name].values()]
         for page, nodes in sorted((row for row in held if row[1]), key=lambda row: (-len(row[0]["books"]), row[0]["name"]))[:3]:
             found.setdefault(page["parent_id"], (page, nodes[0], len({node["book"]["key"] for node in nodes})))
     return list(found.values())[:most]
@@ -469,37 +473,36 @@ def search_page(wiki, asked):
                 pages=pages_named(wiki, question, books), found=found)
 
 
-def timeline(wiki, left=330, width=1080, row=30, dot=6):
-    """The library by date: a row for each collection, and in it a dot for each book, one above another where they meet."""
+def timeline(wiki, left=330, width=1080, row=38):
+    """The library by date: a row for each collection, and in it a dot for each half century its books begin in, larger
+    the more books it stands for."""
     dated = [book["year"] for book in wiki["books"].values() if book["year"] is not None]
     first, last = min(dated), max(dated)
     across = lambda year: left + (width - left - 20) * (year - first) / (last - first)
-    out, top = [], 10
-    for collection in wiki["tops"]:
-        dots, ends = [], []
+    out = []
+    for n, collection in enumerate(wiki["tops"]):
+        spans = collections.defaultdict(list)
         for book in collection["books"]:
             if book["year"] is not None:
-                x = across(book["year"])
-                level = next((n for n, end in enumerate(ends) if x - end >= 2 * dot + 1), len(ends))
-                ends[level:level + 1] = [x]
-                dots.append((x, level, book))
-        height = max(row, len(ends) * (2 * dot + 2) + 10)
-        out.append({"collection": collection, "top": top, "dots": [
-            (x, top + row / 2 + level * (2 * dot + 2), book) for x, level, book in dots]})
-        top += height
+                spans[book["year"] // 50].append(book)
+        out.append({"collection": collection, "y": 10 + row * (n + 0.5), "dots": [
+            (across(sum(book["year"] for book in books) / len(books)), min(4 + 1.5 * math.sqrt(len(books)), 18), books)
+            for books in spans.values()]})
     marks = [(across(year), when(f"{year:05}" if year < 0 else f"{year:04}"))
              for year in (n + (n <= 0) for n in range(math.ceil(first / 500) * 500, last + 1, 500))]
-    return {"rows": out, "marks": marks, "width": width, "height": top + 24, "left": left, "dot": dot, "row": row}
+    return {"rows": out, "marks": marks, "width": width, "height": 34 + row * len(out), "left": left}
 
 
 def followed(wiki):
-    """One fact from its entity to its source, to show how every page works: the first that links two entities in the
-    oldest book of the widest page."""
+    """One fact from its entity to its source, to show how every page works: the first on the widest page that links two
+    pages and names both in its quotation."""
     page = widest(wiki, wiki["books"].values())[0][0]
     for node in page["members"]:
         for fact in in_order(wiki, rows(wiki, "select * from fact where doc_id = ? and subject = ? and object_is_node",
                                         node["doc_id"], node["node_id"])):
-            return {"page": page, "node": named(node), "said": worded(wiki, fact), "quote": quotation(wiki, fact), "book": node["book"]}
+            other = wiki["nodes"][fact["object"]]
+            if other["page"] is not page and node["name"] in fact["quote"] and other["name"] in fact["quote"]:
+                return {"page": page, "node": named(node), "said": worded(wiki, fact), "quote": quotation(wiki, fact), "book": node["book"]}
 
 
 def write_front(wiki, path, model, effort, calls, route=codex):
