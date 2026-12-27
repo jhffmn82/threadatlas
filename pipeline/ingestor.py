@@ -707,13 +707,13 @@ def claims(read, entities, min_facts, model, calls, route):
 
     def one(e):
         listing = [f"{n}. " + (f"{e['name']} {f['predicate']} {f['object']}" if direction == "forward"
-                               else f"(inverse) {f['subject']} {f['predicate']} {e['name']}")
+                               else f"{f['subject']} {f['predicate']} {e['name']}")
                    + (f" [{f['qualifiers']}]" if f["qualifiers"] else "") + f"  ({label}: \"{' '.join(f['quote'].split())}\")"
                    for n, (f, direction, label) in enumerate(its[e["index"]], 1)]
-        reply = ask(f"""Below is everything one document says about one entity, {e['name']} ({', '.join(e['kinds'])}): its facts, numbered, each with the unit it came from and the words it rests on, then its narrative cells in reading order. The units were read one at a time, so the facts repeat, overlap and sometimes disagree, and some are stated from the side of a lesser thing (marked inverse: the entity is the object of that statement).
+        reply = ask(f"""Below is everything one document says about one entity, {e['name']} ({', '.join(e['kinds'])}): its facts, numbered, each with the unit it came from and the words it rests on, then its narrative cells in reading order. The units were read one at a time, so the facts repeat, overlap and sometimes disagree, and some are stated from the side of a lesser thing, with the entity as their object.
 
 Write the entity's consolidated record:
-- "facts": each durable relationship or fact stated once, with "predicate" (lowercase_snake_case, present tense, as the listed facts name it), "object" (a string), "qualifiers" (one short phrase for role, manner or condition, as a string, else null; never an object), and "from": the numbers of every listed fact it is drawn from. A fact drawn from nothing listed is not allowed.
+- "facts": each durable relationship or fact stated once, always with the entity as its subject: "predicate" (lowercase_snake_case, present tense, as the listed facts name it, turned round where the entity was the object), "object" (a string), "qualifiers" (one short phrase for role, manner or condition, as a string, else null; never an object), and "from": the numbers of every listed fact it is drawn from. A fact drawn from nothing listed is not allowed.
 - "unsupported": the numbers of listed facts whose own passage does not state them (a loose citation that says something else, or only part of it); draw on none of these.
 
 Return JSON {{"facts": [...], "unsupported": [...]}}
