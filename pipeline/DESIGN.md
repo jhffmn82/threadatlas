@@ -90,9 +90,9 @@ Ingestor, in `ingestor.py`. It is V1's ingestor with facts read in windows.
 4. `cells`: per unit, a summary and a line for each major entity.
 5. `session`: a chat is read in one call per stretch of turns, each fact tied to its turn.
 6. `salience`: a chat's entities each get a kind and are marked major or minor, in one call.
-7. `reconcile`: the units' entities to the document's. Equal names join; other pairs go to a judge,
-   at most five times an entity; every decision is logged.
-8. `abstracts`: one for the document and one for each major entity.
+7. `reconcile`: the units' entities to the document's. A judge sorts the entities that share a name, one group
+   for each individual; other pairs go to a judge, at most five times an entity; every decision is logged.
+8. `abstracts`: one for the document and one for each major entity, several entities to a call.
 9. `claims`: per major entity with four or more facts, each claim listing the facts it was made from.
 10. `verify`: a fact its passage does not state stands, is reworded or is dropped.
 11. `write`: the document's records, each fact filed by its wording after `verify`.
@@ -104,6 +104,9 @@ Where it differs from V1:
 - Facts are read in windows of about 500 words; V1 read a whole unit in one call.
 - `skip` judges each unit; V1 judged whole kinds by their units' first lines, and never left out more than half.
 - The prompts for entities, facts, chats, salience and the judge are shorter.
+- The prompt for entities asks for ideas as well as people and things.
+- An empty list of entities or facts is asked for again, at most twice.
+- A judge sorts the entities that share a name; V1 joined those of one kind with no judge.
 - `reconcile` matches a name to a name or a surface form, never two surface forms, and what an entity is said to
   be never offers a pair.
 - The judge says same or different; V1 also let it say unsure and asked again.
@@ -113,6 +116,9 @@ Where it differs from V1:
   judged as they stand, even when one unit lists both; V1 never asked again about a pair it had called different.
 - A node keeps every name its entity had; V1 kept twelve.
 - An abstract is at most 400 words; V1 also held it to half the length of its records.
+- One call writes the abstracts of several entities; V1 made a call for each.
+- A claim always has its entity as the subject; V1 marked the facts that had it as the object, and some claims
+  kept their wording.
 - There are no attributes, contradictions or candidate records.
 - A fact about a minor entity that points at no major one is stored on the document as `mentioned`, with its
   unit; V1 did this only in chats.
