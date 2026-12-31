@@ -118,6 +118,8 @@ def open_wiki(folder, extracted, front, sources, title):
         collection["books"].sort(key=lambda book: order[book["key"]])
         collection["within"] = wiki["collections"].get(str(collection["within"]))
     wiki["tops"] = [collection for collection in wiki["collections"].values() if not collection["within"]]
+    if len(wiki["tops"]) == 1:                      # one collection holds every book, so its groups are listed instead
+        wiki["tops"] = [collection for collection in wiki["collections"].values() if collection["within"]] or wiki["tops"]
     return wiki
 
 
